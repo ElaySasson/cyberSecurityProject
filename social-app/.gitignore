@@ -1,0 +1,5 @@
+node_modules/
+social.db
+social.db-journal
+.env
+.DS_Store

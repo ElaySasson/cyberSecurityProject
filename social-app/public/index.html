@@ -1,0 +1,116 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>רשת חברתית - בסיס לפרויקט</title>
+    <style>
+        body {
+            font-family: system-ui, -apple-system, sans-serif;
+            max-width: 720px;
+            margin: 30px auto;
+            padding: 0 16px;
+            background: #f5f6f8;
+            color: #1f2937;
+        }
+        .card {
+            background: #ffffff;
+            border-radius: 10px;
+            padding: 18px;
+            margin-bottom: 16px;
+            box-shadow: 0 1px 4px rgba(0, 0, 0, 0.08);
+        }
+        input, textarea, button {
+            font-family: inherit;
+            padding: 9px 12px;
+            border-radius: 6px;
+            border: 1px solid #d1d5db;
+            margin-top: 6px;
+        }
+        textarea {
+            width: 100%;
+            box-sizing: border-box;
+            resize: vertical;
+        }
+        button {
+            background: #2563eb;
+            color: #ffffff;
+            border: none;
+            cursor: pointer;
+            font-weight: 600;
+        }
+        button.secondary {
+            background: #16a34a;
+        }
+        button.muted {
+            background: #6b7280;
+        }
+        .row {
+            display: flex;
+            justify-content: space-between;
+            align-items: center;
+            gap: 12px;
+        }
+        .post {
+            border-bottom: 1px solid #e5e7eb;
+            padding: 12px 0;
+        }
+        .post:last-child {
+            border-bottom: none;
+        }
+        .post-meta {
+            font-size: 0.85rem;
+            color: #6b7280;
+            margin-bottom: 6px;
+        }
+        .post-content {
+            white-space: pre-wrap;
+            line-height: 1.5;
+        }
+        .error {
+            color: #dc2626;
+            font-size: 0.9rem;
+            margin-top: 8px;
+        }
+        .hidden {
+            display: none;
+        }
+    </style>
+</head>
+<body>
+
+    <h2>רשת חברתית בסיסית</h2>
+
+    <div id="auth-box" class="card">
+        <h3>התחברות או יצירת משתמש</h3>
+        <input type="text" id="username-input" placeholder="שם משתמש">
+        <input type="password" id="password-input" placeholder="סיסמה">
+        <div>
+            <button onclick="login()">התחבר</button>
+            <button class="secondary" onclick="register()">צור משתמש</button>
+        </div>
+        <div id="auth-message" class="error"></div>
+    </div>
+
+    <div id="app-box" class="hidden">
+        <div class="card row">
+            <div>שלום, <strong id="active-username"></strong></div>
+            <button class="muted" onclick="logout()">התנתק</button>
+        </div>
+
+        <div class="card">
+            <h3>פוסט חדש</h3>
+            <textarea id="post-input" rows="3" placeholder="כתוב פוסט..."></textarea>
+            <button onclick="createPost()">פרסם</button>
+            <div id="post-message" class="error"></div>
+        </div>
+
+        <div class="card">
+            <h3>פיד</h3>
+            <div id="posts-list"></div>
+        </div>
+    </div>
+
+    <script src="app.js"></script>
+</body>
+</html>
