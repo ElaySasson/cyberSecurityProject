@@ -14,12 +14,49 @@ function formatDate(value, withTime = true) {
     return date.toLocaleString('he-IL', options);
 }
 
-function createAvatar(name, color, extraClass = '') {
+// ממלא אלמנט אווטאר: תמונה אם יש, אחרת האות הראשונה של השם על רקע צבעוני
+function fillAvatar(el, name, color, image) {
+    el.innerHTML = '';
+    el.style.background = color || '#4f46e5';
+    if (image) {
+        const img = document.createElement('img');
+        img.src = image;
+        img.alt = '';
+        el.appendChild(img);
+    } else {
+        el.textContent = (name || '?').charAt(0);
+    }
+}
+
+function createAvatar(name, color, extraClass = '', image = null) {
     const avatar = document.createElement('div');
     avatar.className = `avatar ${extraClass}`.trim();
-    avatar.style.background = color || '#4f46e5';
-    avatar.textContent = (name || '?').charAt(0);
+    fillAvatar(avatar, name, color, image);
     return avatar;
+}
+
+// הודעת "אתגר נפתר" עם הדגל
+function showSolved(solved) {
+    if (solved) {
+        showToast(`🎉 פתרתם את האתגר "${solved.title}"! הדגל: ${solved.flag}`, 'success', 12000);
+    }
+}
+
+// הודעה קופצת בתחתית המסך
+function showToast(text, type = '', duration = 4000) {
+    const toast = document.createElement('div');
+    toast.className = `toast ${type}`.trim();
+    toast.textContent = text;
+    document.getElementById('toasts').appendChild(toast);
+    setTimeout(() => toast.remove(), duration);
+}
+
+// מסתיר את כל המסכים ומציג רק את המבוקש
+function showView(viewId) {
+    ['feed-view', 'profile-view', 'challenges-view'].forEach(id => {
+        document.getElementById(id).classList.toggle('hidden', id !== viewId);
+    });
+    window.scrollTo(0, 0);
 }
 
 function setMessage(id, text, ok = false) {
@@ -69,6 +106,23 @@ function createPostElement(post, canDelete) {
     body.textContent = post.content;
 
     main.append(meta, body);
+
+    // תצוגה מקדימה לקישור שבפוסט
+    if (post.link_url && (post.link_title || post.link_description)) {
+        const preview = document.createElement('a');
+        preview.className = 'link-preview';
+        preview.href = post.link_url;
+        preview.target = '_blank';
+        preview.rel = 'noopener';
+        let host = '';
+        try { host = new URL(post.link_url).hostname; } catch (e) { }
+        // ⚠️ חולשה מכוונת – API10: הכותרת והתיאור מגיעים מאתר חיצוני ומוכנסים כ-HTML
+        preview.innerHTML = `
+            <div class="lp-title">${post.link_title || ''}</div>
+            <div class="lp-desc">${_.truncate(post.link_description || '', { length: 160 })}</div>
+            <div class="lp-host">${host}</div>`;
+        main.appendChild(preview);
+    }
     item.append(avatar, main);
     return item;
 }
@@ -94,6 +148,8 @@ function renderAuthState() {
     const authBox = document.getElementById('auth-box');
     const appBox = document.getElementById('app-box');
 
+    document.getElementById('reset-box').classList.add('hidden');
+
     if (currentUser) {
         authBox.classList.add('hidden');
         appBox.classList.remove('hidden');
@@ -110,9 +166,8 @@ function renderHeader() {
     document.getElementById('active-username').textContent = name;
     document.getElementById('active-bio').textContent = currentUser.bio || '';
 
-    const headerAvatar = document.getElementById('header-avatar');
-    headerAvatar.textContent = name.charAt(0);
-    headerAvatar.style.background = currentUser.avatar_color || '#4f46e5';
+    fillAvatar(document.getElementById('header-avatar'), name,
+        currentUser.avatar_color, currentUser.avatar_image);
 }
 
 async function register() {
@@ -167,10 +222,8 @@ function logout() {
 
 function showFeed() {
     if (!currentUser) return;
-    document.getElementById('profile-view').classList.add('hidden');
-    document.getElementById('feed-view').classList.remove('hidden');
+    showView('feed-view');
     loadPosts();
-    window.scrollTo(0, 0);
 }
 
 async function showProfile(userId) {
@@ -189,12 +242,11 @@ async function showProfile(userId) {
     // כרטיס הפרופיל
     document.getElementById('profile-cover').style.background =
         `linear-gradient(135deg, ${color}, ${color}88)`;
-    const avatar = document.getElementById('profile-avatar');
-    avatar.textContent = name.charAt(0);
-    avatar.style.background = color;
+    fillAvatar(document.getElementById('profile-avatar'), name, color, user.avatar_image);
     document.getElementById('profile-name').textContent = name;
     document.getElementById('profile-username').textContent = '@' + user.username;
-    document.getElementById('profile-bio').textContent = user.bio || '';
+    // ⚠️ חולשה מכוונת – A05 Stored XSS: התיאור מוצג כ-HTML ולא כטקסט
+    document.getElementById('profile-bio').innerHTML = user.bio || '';
     document.getElementById('profile-posts-count').textContent = posts.length;
     document.getElementById('profile-joined').textContent = formatDate(user.created_at, false);
 
@@ -205,8 +257,16 @@ async function showProfile(userId) {
         document.getElementById('display-name-input').value = name;
         document.getElementById('bio-input').value = user.bio || '';
         document.getElementById('color-input').value = color;
-        setMessage('profile-message', '');
-        setMessage('password-message', '');
+        document.getElementById('avatar-url-input').value = '';
+        document.getElementById('avatar-preview').textContent = '';
+
+        let settings = {};
+        try { settings = JSON.parse(user.settings || '{}'); } catch (e) { }
+        document.getElementById('setting-notifications').checked = !!settings.notifications;
+        document.getElementById('setting-private').checked = !!settings.privateProfile;
+
+        ['profile-message', 'password-message', 'avatar-message', 'settings-message']
+            .forEach(id => setMessage(id, ''));
     } else {
         ownSection.classList.add('hidden');
     }
@@ -219,9 +279,7 @@ async function showProfile(userId) {
         isMe ? 'עוד לא פרסמת פוסטים.' : 'למשתמש הזה אין עדיין פוסטים.'
     );
 
-    document.getElementById('feed-view').classList.add('hidden');
-    document.getElementById('profile-view').classList.remove('hidden');
-    window.scrollTo(0, 0);
+    showView('profile-view');
 }
 
 function isProfileOpen() {
@@ -254,6 +312,255 @@ async function saveProfile() {
     renderHeader();
     await showProfile(currentUser.id);
     setMessage('profile-message', 'הפרופיל נשמר ✓', true);
+
+    // השרת זיהה פתרון של אתגר
+    showSolved(data.solved);
+}
+
+// מעדכן את המשתמש המחובר אחרי שינוי בשרת
+async function refreshCurrentUser(user) {
+    currentUser = user;
+    sessionStorage.setItem('currentUser', JSON.stringify(currentUser));
+    renderHeader();
+    await showProfile(currentUser.id);
+}
+
+// ---------- תמונת פרופיל מקישור ----------
+
+async function setAvatarFromUrl(urlOverride) {
+    const url = urlOverride !== undefined ? urlOverride : document.getElementById('avatar-url-input').value;
+    const preview = document.getElementById('avatar-preview');
+    setMessage('avatar-message', 'טוען...', true);
+    preview.textContent = '';
+
+    const res = await fetch(`/api/users/${currentUser.id}/avatar-url`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ url })
+    });
+    const data = await res.json();
+
+    if (!res.ok) {
+        setMessage('avatar-message', data.error || 'שגיאה בעדכון התמונה');
+        if (data.preview) preview.textContent = data.preview;
+        return;
+    }
+
+    await refreshCurrentUser(data.user);
+    setMessage('avatar-message', url ? 'התמונה עודכנה ✓' : 'התמונה הוסרה ✓', true);
+}
+
+function removeAvatar() {
+    setAvatarFromUrl('');
+}
+
+// ---------- הגדרות ----------
+
+async function saveSettings() {
+    const res = await fetch(`/api/users/${currentUser.id}/settings`, {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            settings: {
+                notifications: document.getElementById('setting-notifications').checked,
+                privateProfile: document.getElementById('setting-private').checked
+            }
+        })
+    });
+    const data = await res.json();
+
+    if (!res.ok) {
+        setMessage('settings-message', data.error || 'שגיאה בשמירת ההגדרות');
+        return;
+    }
+    await refreshCurrentUser(data.user);
+    setMessage('settings-message', 'ההגדרות נשמרו ✓', true);
+}
+
+async function openBetaFeatures() {
+    const res = await fetch('/api/beta-features');
+    const data = await res.json();
+
+    if (!res.ok) {
+        setMessage('settings-message', data.error || 'אין גישה');
+        return;
+    }
+    setMessage('settings-message', data.message, true);
+    showSolved(data.solved);
+}
+
+// ---------- איפוס סיסמה ----------
+
+function toggleReset(show) {
+    document.getElementById('auth-box').classList.toggle('hidden', show);
+    document.getElementById('reset-box').classList.toggle('hidden', !show);
+    ['reset-request-message', 'reset-message'].forEach(id => setMessage(id, ''));
+}
+
+async function requestResetCode() {
+    const res = await fetch('/api/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ username: document.getElementById('reset-username').value })
+    });
+    const data = await res.json();
+    setMessage('reset-request-message', data.message || data.error, res.ok);
+}
+
+async function resetPassword() {
+    const res = await fetch('/api/reset-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+            username: document.getElementById('reset-username').value,
+            code: document.getElementById('reset-code').value,
+            new_password: document.getElementById('reset-new-password').value
+        })
+    });
+    const data = await res.json();
+
+    if (!res.ok) {
+        setMessage('reset-message', data.error || 'שגיאה באיפוס הסיסמה');
+        return;
+    }
+    setMessage('reset-message', data.message, true);
+    showSolved(data.solved);
+}
+
+// ---------- חיפוש משתמשים ----------
+
+async function searchUsers() {
+    const q = document.getElementById('search-input').value;
+    const results = document.getElementById('search-results');
+    setMessage('search-message', '');
+    results.innerHTML = '';
+
+    const res = await fetch(`/api/search?q=${encodeURIComponent(q)}`);
+    const data = await res.json();
+
+    if (!res.ok) {
+        setMessage('search-message', data.error || 'שגיאה בחיפוש');
+        return;
+    }
+    if (!data.length) {
+        setMessage('search-message', 'לא נמצאו משתמשים');
+        return;
+    }
+
+    data.forEach(user => {
+        const name = String(user.display_name || user.username);
+        const row = document.createElement('div');
+        row.className = 'search-result';
+        row.onclick = () => showProfile(user.id);
+
+        const info = document.createElement('div');
+        const strong = document.createElement('strong');
+        strong.textContent = name;
+        const handle = document.createElement('div');
+        handle.className = 'handle';
+        handle.textContent = '@' + user.username;
+        info.append(strong, handle);
+
+        row.append(createAvatar(name, '#6b7280'), info);
+        results.appendChild(row);
+    });
+}
+
+// ---------- אתגרים ----------
+
+async function showChallenges() {
+    showView('challenges-view');
+    setMessage('flag-message', '');
+    await loadChallenges();
+}
+
+async function loadChallenges() {
+    const res = await fetch(`/api/challenges?user_id=${currentUser.id}`);
+    const challenges = await res.json();
+    const list = document.getElementById('challenges-list');
+    list.innerHTML = '';
+
+    document.getElementById('solved-count').textContent = challenges.filter(c => c.solved).length;
+    document.getElementById('total-count').textContent = challenges.length;
+
+    challenges.forEach(ch => {
+        const box = document.createElement('div');
+        box.className = 'challenge' + (ch.solved ? ' solved' : '');
+
+        const head = document.createElement('div');
+        head.className = 'challenge-head';
+        const title = document.createElement('div');
+        title.className = 'challenge-title';
+        title.textContent = (ch.solved ? '✅ ' : '🔒 ') + ch.title;
+        head.appendChild(title);
+
+        const badges = document.createElement('div');
+        badges.className = 'badges';
+        [[ch.category, ''], [ch.difficulty, ''], [ch.owner, 'owner']].forEach(([text, cls]) => {
+            const b = document.createElement('span');
+            b.className = `badge ${cls}`.trim();
+            b.textContent = text;
+            badges.appendChild(b);
+        });
+        if (ch.solved) {
+            const b = document.createElement('span');
+            b.className = 'badge solved';
+            b.textContent = 'נפתר';
+            badges.appendChild(b);
+        }
+
+        const desc = document.createElement('p');
+        desc.className = 'challenge-desc';
+        desc.textContent = ch.description;
+
+        // רמזים – נחשפים אחד אחד
+        const hintsList = document.createElement('ol');
+        hintsList.className = 'hints';
+        let shown = 0;
+        const hintBtn = document.createElement('button');
+        hintBtn.className = 'muted small';
+        hintBtn.textContent = `💡 רמז (${ch.hints.length} זמינים)`;
+        hintBtn.onclick = () => {
+            const li = document.createElement('li');
+            li.textContent = ch.hints[shown];
+            hintsList.appendChild(li);
+            shown++;
+            if (shown >= ch.hints.length) {
+                hintBtn.disabled = true;
+                hintBtn.textContent = 'אין עוד רמזים';
+            } else {
+                hintBtn.textContent = `💡 רמז נוסף (${ch.hints.length - shown} נותרו)`;
+            }
+        };
+
+        const actions = document.createElement('div');
+        actions.className = 'actions';
+        actions.appendChild(hintBtn);
+
+        box.append(head, badges, desc, hintsList, actions);
+        list.appendChild(box);
+    });
+}
+
+async function submitFlag() {
+    const input = document.getElementById('flag-input');
+    setMessage('flag-message', '');
+
+    const res = await fetch('/api/challenges/submit', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ flag: input.value, user_id: currentUser.id })
+    });
+    const data = await res.json();
+
+    if (!res.ok) {
+        setMessage('flag-message', data.error || 'שגיאה בהגשת הדגל');
+        return;
+    }
+
+    input.value = '';
+    setMessage('flag-message', `🎉 נכון! פתרתם את "${data.challenge.title}"`, true);
+    loadChallenges();
 }
 
 async function changePassword() {
@@ -317,6 +624,7 @@ async function createPost() {
 
     input.value = '';
     loadPosts();
+    showSolved(data.solved);
 }
 
 async function deletePost(postId) {
