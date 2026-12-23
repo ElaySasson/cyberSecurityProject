@@ -207,6 +207,9 @@ async function login() {
     }
 
     currentUser = data.user;
+    if (data.token) {
+        sessionStorage.setItem('authToken', data.token);
+    }
     sessionStorage.setItem('currentUser', JSON.stringify(currentUser));
     document.getElementById('password-input').value = '';
     renderAuthState();
@@ -215,6 +218,7 @@ async function login() {
 function logout() {
     currentUser = null;
     sessionStorage.removeItem('currentUser');
+    sessionStorage.removeItem('authToken');
     renderAuthState();
 }
 
@@ -265,7 +269,11 @@ async function showProfile(userId) {
         document.getElementById('setting-notifications').checked = !!settings.notifications;
         document.getElementById('setting-private').checked = !!settings.privateProfile;
 
-        ['profile-message', 'password-message', 'avatar-message', 'settings-message']
+        document.getElementById('user-coins').textContent = user.coins || 0;
+        document.getElementById('user-role-label').textContent = user.role || 'user';
+        document.getElementById('user-mod-label').textContent = user.is_moderator ? 'כן' : 'לא';
+
+        ['profile-message', 'password-message', 'avatar-message', 'settings-message', 'promo-message', 'backup-message', 'access-message']
             .forEach(id => setMessage(id, ''));
     } else {
         ownSection.classList.add('hidden');
@@ -386,6 +394,113 @@ async function openBetaFeatures() {
         return;
     }
     setMessage('settings-message', data.message, true);
+    showSolved(data.solved);
+}
+
+// ---------- אתגרי ששון (API6, A08, A07/API2, API3) ----------
+
+async function redeemPromo() {
+    const code = document.getElementById('promo-code-input').value;
+    setMessage('promo-message', '');
+
+    const res = await fetch('/api/redeem-promo', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: currentUser.id, promo_code: code })
+    });
+    const data = await res.json();
+
+    if (!res.ok) {
+        setMessage('promo-message', data.error || 'שגיאה במימוש הקוד');
+        return;
+    }
+    await refreshCurrentUser(data.user);
+    setMessage('promo-message', `הקוד מומש! יתרה: ${data.user.coins} מטבעות ✓`, true);
+}
+
+async function upgradeVip() {
+    setMessage('promo-message', '');
+    const res = await fetch('/api/upgrade-vip', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ user_id: currentUser.id })
+    });
+    const data = await res.json();
+
+    if (!res.ok) {
+        setMessage('promo-message', data.error || 'אין מספיק מטבעות');
+        return;
+    }
+    setMessage('promo-message', data.message, true);
+    showSolved(data.solved);
+}
+
+function exportBackup() {
+    let settings = {};
+    try { settings = JSON.parse(currentUser.settings || '{}'); } catch (e) { }
+    const backupObj = {
+        username: currentUser.username,
+        clearance: currentUser.clearance || 'standard',
+        integrity_verified: false,
+        settings,
+        signature: 'unsigned-dev-checksum-0000'
+    };
+    document.getElementById('backup-json-input').value = JSON.stringify(backupObj, null, 2);
+    setMessage('backup-message', 'הגיבוי יוצא לתיבת הטקסט ✓', true);
+}
+
+async function importBackup() {
+    setMessage('backup-message', '');
+    let backup;
+    try {
+        backup = JSON.parse(document.getElementById('backup-json-input').value);
+    } catch (e) {
+        setMessage('backup-message', 'פורמט JSON לא תקין');
+        return;
+    }
+
+    const res = await fetch(`/api/users/${currentUser.id}/import-backup`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ backup })
+    });
+    const data = await res.json();
+
+    if (!res.ok) {
+        setMessage('backup-message', data.error || 'שגיאה בייבוא הגיבוי');
+        return;
+    }
+    await refreshCurrentUser(data.user);
+    setMessage('backup-message', 'הגיבוי יובא בהצלחה ✓', true);
+    showSolved(data.solved);
+}
+
+async function checkAdminPanel() {
+    setMessage('access-message', '');
+    const token = sessionStorage.getItem('authToken') || '';
+    const res = await fetch('/api/admin/panel', {
+        headers: { 'Authorization': `Bearer ${token}` }
+    });
+    const data = await res.json();
+
+    if (!res.ok) {
+        setMessage('access-message', data.error || 'אין גישה');
+        return;
+    }
+    setMessage('access-message', data.message, true);
+    showSolved(data.solved);
+}
+
+async function checkModFlag() {
+    setMessage('access-message', '');
+    const res = await fetch(`/api/mod/flag?user_id=${currentUser.id}`);
+    const data = await res.json();
+
+    if (!res.ok) {
+        setMessage('access-message', data.error || 'אין גישה');
+        return;
+    }
+    setMessage('access-message', data.message, true);
     showSolved(data.solved);
 }
 

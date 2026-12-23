@@ -220,7 +220,7 @@
             margin-top: 8px;
             min-height: 1em;
         }
-        .actions { margin-top: 12px; display: flex; gap: 8px; }
+        .actions { margin-top: 12px; display: flex; gap: 8px; flex-wrap: wrap; }
         .hidden { display: none !important; }
 
         /* חיפוש משתמשים */
@@ -504,6 +504,45 @@
                         <button class="muted" onclick="openBetaFeatures()">🧪 תכונות בטא</button>
                     </div>
                     <div id="settings-message" class="error"></div>
+                </div>
+
+                <!-- כרטיס אתגרי ששון: ארנק וקופונים (API6) -->
+                <div class="card">
+                    <h3>🪙 ארנק וקופונים</h3>
+                    <div style="margin-bottom: 8px;">יתרה נוכחית: <strong id="user-coins">0</strong> מטבעות</div>
+                    <label for="promo-code-input">קוד הטבה (נסו WELCOME50)</label>
+                    <input type="text" id="promo-code-input" class="ltr" placeholder="WELCOME50">
+                    <div class="actions">
+                        <button onclick="redeemPromo()">ממש קוד</button>
+                        <button class="secondary" onclick="upgradeVip()">⭐ שדרג ל-VIP (500)</button>
+                    </div>
+                    <div id="promo-message" class="error"></div>
+                </div>
+
+                <!-- כרטיס אתגרי ששון: גיבוי ושחזור שלמות נתונים (A08) -->
+                <div class="card">
+                    <h3>💾 גיבוי ושחזור פרופיל</h3>
+                    <label for="backup-json-input">הדביקו JSON של גיבוי לייבוא</label>
+                    <textarea id="backup-json-input" rows="3" class="ltr" placeholder='{"settings":{},"signature":"..."}'></textarea>
+                    <div class="actions">
+                        <button class="muted" onclick="exportBackup()">ייצא גיבוי</button>
+                        <button onclick="importBackup()">ייבא גיבוי</button>
+                    </div>
+                    <div id="backup-message" class="error"></div>
+                </div>
+
+                <!-- כרטיס אתגרי ששון: גישות ניהול ואימות (A07 / API2 / API3) -->
+                <div class="card">
+                    <h3>🛡️ הרשאות מערכת</h3>
+                    <div style="font-size: 0.9rem; color: #4b5563;">
+                        תפקיד (JWT): <strong id="user-role-label">user</strong> |
+                        מודרטור: <strong id="user-mod-label">לא</strong>
+                    </div>
+                    <div class="actions">
+                        <button class="muted" onclick="checkAdminPanel()">פאנל מנהלים (JWT)</button>
+                        <button class="muted" onclick="checkModFlag()">אזור מודרטורים</button>
+                    </div>
+                    <div id="access-message" class="error"></div>
                 </div>
             </div>
 

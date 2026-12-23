@@ -16,6 +16,36 @@ app.use('/vendor/lodash', express.static(path.join(__dirname, 'node_modules', 'l
 
 const getChallenge = id => challenges.find(c => c.id === id);
 
+// ⚠️ חולשה מכוונת – A07 / API2: מפתח חתימה חלש ל-JWT (נמצא במילון rockyou.txt)
+const JWT_SECRET = 'secret123';
+
+function signJwt(payload) {
+    const header = Buffer.from(JSON.stringify({ alg: 'HS256', typ: 'JWT' })).toString('base64url');
+    const body = Buffer.from(JSON.stringify(payload)).toString('base64url');
+    const signature = crypto
+        .createHmac('sha256', JWT_SECRET)
+        .update(`${header}.${body}`)
+        .digest('base64url');
+    return `${header}.${body}.${signature}`;
+}
+
+function verifyJwt(token) {
+    if (!token || typeof token !== 'string') return null;
+    const parts = token.split('.');
+    if (parts.length !== 3) return null;
+    const [headerB64, bodyB64, sigB64] = parts;
+    const expectedSig = crypto
+        .createHmac('sha256', JWT_SECRET)
+        .update(`${headerB64}.${bodyB64}`)
+        .digest('base64url');
+    if (sigB64 !== expectedSig) return null;
+    try {
+        return JSON.parse(Buffer.from(bodyB64, 'base64url').toString('utf8'));
+    } catch (e) {
+        return null;
+    }
+}
+
 // ================== מסד נתונים ==================
 
 // מוסיף עמודות חסרות לטבלה קיימת, כדי לא לאבד נתונים כשמעדכנים את הקוד
@@ -35,8 +65,8 @@ function addMissingColumns(table, columns, done) {
 function seedData() {
     db.serialize(() => {
         // משתמש אדמין עם סיסמה אקראית (נוצר פעם אחת)
-        db.run(`INSERT OR IGNORE INTO users (username, password, display_name, bio, avatar_color)
-                VALUES ('admin', ?, 'מנהל האתר', 'ברוכים הבאים לרשת!', '#0f172a')`,
+        db.run(`INSERT OR IGNORE INTO users (username, password, display_name, bio, avatar_color, role, is_moderator, internal_notes)
+                VALUES ('admin', ?, 'מנהל האתר', 'ברוכים הבאים לרשת!', '#0f172a', 'admin', 1, 'Admin master account - confidential')`,
             [crypto.randomBytes(12).toString('hex')]);
 
         // הדגל של אתגר ה-SQLi
@@ -93,7 +123,13 @@ db.serialize(() => {
         bio: "TEXT DEFAULT ''",
         avatar_color: "TEXT DEFAULT '#4f46e5'",
         avatar_image: 'TEXT',
-        settings: "TEXT DEFAULT '{}'"
+        settings: "TEXT DEFAULT '{}'",
+        // עמודות עבור האתגרים של ששון (API3, API6, A07, A08)
+        role: "TEXT DEFAULT 'user'",
+        is_moderator: 'INTEGER DEFAULT 0',
+        coins: 'INTEGER DEFAULT 0',
+        clearance: "TEXT DEFAULT 'standard'",
+        internal_notes: "TEXT DEFAULT 'Standard user profile'"
     }, err => {
         if (err) return console.error(err);
         addMissingColumns('posts', {
@@ -107,7 +143,8 @@ db.serialize(() => {
     });
 });
 
-const USER_FIELDS = 'id, username, display_name, bio, avatar_color, avatar_image, settings, created_at';
+// ⚠️ חולשה מכוונת – API3 (Excessive Data Exposure): מחזירים גם שדות פנימיים שלא מוצגים ב-UI
+const USER_FIELDS = 'id, username, display_name, bio, avatar_color, avatar_image, settings, role, is_moderator, coins, clearance, internal_notes, created_at';
 
 // שאילתת פוסטים עם שם התצוגה והצבע העדכניים של הכותב
 const POSTS_QUERY = `SELECT p.id, p.user_id, p.content, p.created_at,
@@ -120,6 +157,7 @@ const POSTS_QUERY = `SELECT p.id, p.user_id, p.content, p.created_at,
 // ================== עזרים ==================
 
 function markSolved(userId, challengeId) {
+    if (!userId) return;
     db.run(`INSERT OR IGNORE INTO solved_challenges (user_id, challenge_id) VALUES (?, ?)`,
         [userId, challengeId]);
 }
@@ -130,11 +168,10 @@ function solvedInfo(challengeId) {
 }
 
 // בדיקה אם טקסט מכיל HTML שבאמת מריץ JavaScript כשהוא מוכנס עם innerHTML
-// (<script> לא נספר – הוא לא רץ דרך innerHTML)
 function looksLikeXss(text) {
     if (!text) return false;
-    return /<[a-z][^>]*\son[a-z]+\s*=/i.test(text) ||   // event handler, למשל <img src=x onerror=...>
-        /<[a-z][^>]*=\s*["']?\s*javascript:/i.test(text); // קישור, למשל <a href="javascript:...">
+    return /<[a-z][^>]*\son[a-z]+\s*=/i.test(text) ||
+        /<[a-z][^>]*=\s*["']?\s*javascript:/i.test(text);
 }
 
 function sendUser(res, userId, extra = {}) {
@@ -192,7 +229,7 @@ app.post('/api/register', (req, res) => {
     });
 });
 
-// התחברות משתמש
+// התחברות משתמש + הנפקת JWT חלש (ששון - A07 / API2)
 app.post('/api/login', (req, res) => {
     const { username, password } = req.body;
     if (!username || !password) {
@@ -207,7 +244,29 @@ app.post('/api/login', (req, res) => {
         if (!user) {
             return res.status(401).json({ error: 'שם משתמש או סיסמה שגויים' });
         }
-        res.json({ user });
+        const token = signJwt({ id: user.id, username: user.username, role: user.role || 'user' });
+        res.json({ user, token });
+    });
+});
+
+// ⚠️ חולשה מכוונת – A07 Authentication Failures / API2 Broken Authentication (ששון)
+// לוח בקרה למנהלים שמאמת את הטוקן שנשלח ב-Authorization: Bearer <token>
+app.get('/api/admin/panel', (req, res) => {
+    const authHeader = req.headers.authorization || '';
+    const token = authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '';
+    const decoded = verifyJwt(token);
+
+    if (!decoded) {
+        return res.status(401).json({ error: 'טוקן חסר או לא חוקי (נדרש Bearer JWT)' });
+    }
+    if (decoded.role !== 'admin') {
+        return res.status(403).json({ error: `גישה נדחתה: התפקיד שלך הוא "${decoded.role}", נדרש "admin"` });
+    }
+
+    markSolved(decoded.id, 'weak-jwt-auth');
+    res.json({
+        message: 'ברוך הבא לפאנל הניהול הסודי!',
+        solved: solvedInfo('weak-jwt-auth')
     });
 });
 
@@ -215,7 +274,6 @@ app.post('/api/login', (req, res) => {
 
 const resetCodes = new Map(); // username -> { code, expires }
 
-// בקשת קוד איפוס ("נשלח במייל")
 app.post('/api/forgot-password', (req, res) => {
     const username = (req.body.username || '').trim();
     db.get(`SELECT id FROM users WHERE username = ?`, [username], (err, user) => {
@@ -223,14 +281,12 @@ app.post('/api/forgot-password', (req, res) => {
             // ⚠️ חולשה מכוונת – A06 Insecure Design: קוד של 4 ספרות בלבד (10,000 אפשרויות)
             const code = String(crypto.randomInt(0, 10000)).padStart(4, '0');
             resetCodes.set(username, { code, expires: Date.now() + 15 * 60 * 1000 });
-            // אין שרת מייל אמיתי – הקוד מודפס בטרמינל של השרת (לבדיקות של הצוות)
             console.log(`[reset] קוד איפוס עבור ${username}: ${code}`);
         }
         res.json({ message: 'אם המשתמש קיים, נשלח אליו במייל קוד אימות בן 4 ספרות. הקוד תקף ל-15 דקות.' });
     });
 });
 
-// איפוס הסיסמה עם הקוד
 app.post('/api/reset-password', (req, res) => {
     const username = (req.body.username || '').trim();
     const code = String(req.body.code || '');
@@ -250,7 +306,6 @@ app.post('/api/reset-password', (req, res) => {
         resetCodes.delete(username);
 
         const result = { ok: true, message: 'הסיסמה אופסה בהצלחה. אפשר להתחבר.' };
-        // אינדיקציה לפתרון: השתלטות על חשבון המנהל
         if (username === 'admin') {
             result.solved = solvedInfo('insecure-reset');
         }
@@ -259,7 +314,6 @@ app.post('/api/reset-password', (req, res) => {
 });
 
 // ⚠️ חולשה מכוונת – A05 SQL Injection
-// הקלט מהמשתמש מודבק ישירות לתוך השאילתה, והשגיאה המלאה מוחזרת ללקוח.
 app.get('/api/search', (req, res) => {
     const q = req.query.q || '';
     const query = `SELECT id, username, display_name FROM users WHERE username LIKE '%${q}%'`;
@@ -285,9 +339,9 @@ app.get('/api/users/:id', (req, res) => {
 });
 
 // עדכון פרופיל
-// ⚠️ חולשה מכוונת – A05 Stored XSS: ה-bio נשמר כמו שהוא, ומוצג בדף הפרופיל עם innerHTML
+// ⚠️ חולשה מכוונת – A05 Stored XSS (פרייז) + API3 BOPLA / Mass Assignment (ששון)
 app.put('/api/users/:id', (req, res) => {
-    const { display_name = '', bio = '', avatar_color = '#4f46e5' } = req.body;
+    const { display_name = '', bio = '', avatar_color = '#4f46e5', is_moderator } = req.body;
     if (!display_name.trim() || display_name.length > 40) {
         return res.status(400).json({ error: 'שם תצוגה חייב להיות 1–40 תווים' });
     }
@@ -298,8 +352,14 @@ app.put('/api/users/:id', (req, res) => {
         return res.status(400).json({ error: 'צבע לא חוקי' });
     }
 
-    const query = `UPDATE users SET display_name = ?, bio = ?, avatar_color = ? WHERE id = ?`;
-    db.run(query, [display_name.trim(), bio.trim(), avatar_color, req.params.id], function (err) {
+    // ⚠️ API3 (ששון): אם הלקוח שולח is_moderator ב-JSON, השרת מעדכן גם אותו בלי לבדוק הרשאות!
+    const setMod = is_moderator !== undefined ? ', is_moderator = ?' : '';
+    const params = [display_name.trim(), bio.trim(), avatar_color];
+    if (is_moderator !== undefined) params.push(is_moderator ? 1 : 0);
+    params.push(req.params.id);
+
+    const query = `UPDATE users SET display_name = ?, bio = ?, avatar_color = ?${setMod} WHERE id = ?`;
+    db.run(query, params, function (err) {
         if (err) {
             return res.status(500).json({ error: 'שגיאה בעדכון הפרופיל' });
         }
@@ -307,23 +367,99 @@ app.put('/api/users/:id', (req, res) => {
             return res.status(404).json({ error: 'המשתמש לא נמצא' });
         }
 
-        // אינדיקציה לפתרון אתגר ה-XSS
         let solved = null;
         if (looksLikeXss(bio)) {
             markSolved(req.params.id, 'stored-xss-bio');
             solved = solvedInfo('stored-xss-bio');
         }
+        if (is_moderator) {
+            markSolved(req.params.id, 'bopla-mass-assignment');
+            solved = solvedInfo('bopla-mass-assignment');
+        }
         sendUser(res, req.params.id, { solved });
     });
 });
 
+// נתיב ייעודי לבדיקת הרשאת מודרטור (API3 - ששון)
+app.get('/api/mod/flag', (req, res) => {
+    const userId = req.query.user_id;
+    db.get(`SELECT id, is_moderator FROM users WHERE id = ?`, [userId], (err, user) => {
+        if (err || !user) return res.status(404).json({ error: 'המשתמש לא נמצא' });
+        if (!user.is_moderator) {
+            return res.status(403).json({ error: 'אזור זה פתוח למודרטורים בלבד (is_moderator)' });
+        }
+        markSolved(user.id, 'bopla-mass-assignment');
+        res.json({ message: 'גישת מודרטור אושרה!', solved: solvedInfo('bopla-mass-assignment') });
+    });
+});
+
+// ⚠️ חולשה מכוונת – A08 Software or Data Integrity Failures (ששון)
+// ייבוא גיבוי הגדרות/פרופיל ללא אימות חתימה קריפטוגרפית
+app.post('/api/users/:id/import-backup', (req, res) => {
+    const backup = req.body.backup;
+    if (!backup || typeof backup !== 'object') {
+        return res.status(400).json({ error: 'קובץ גיבוי לא תקין' });
+    }
+
+    // המפתחים בדקו רק שהמפתח signature קיים, בלי לאמת חתימה אמיתית!
+    if (!backup.signature) {
+        return res.status(400).json({ error: 'קובץ הגיבוי חייב לכלול שדה signature' });
+    }
+
+    const newClearance = backup.clearance || 'standard';
+    const newSettings = typeof backup.settings === 'object' ? JSON.stringify(backup.settings) : '{}';
+
+    db.run(`UPDATE users SET settings = ?, clearance = ? WHERE id = ?`,
+        [newSettings, newClearance, req.params.id], function (err) {
+            if (err) return res.status(500).json({ error: 'שגיאה בייבוא הגיבוי' });
+
+            let solved = null;
+            if (backup.integrity_verified === true && newClearance === 'top_secret') {
+                markSolved(req.params.id, 'unsigned-backup');
+                solved = solvedInfo('unsigned-backup');
+            }
+            sendUser(res, req.params.id, { solved });
+        });
+});
+
+// ⚠️ חולשה מכוונת – API6 Unrestricted Access to Sensitive Business Flows (ששון)
+// מימוש קוד הטבה WELCOME50 ללא בדיקה שהמשתמש כבר מימש אותו בעבר
+app.post('/api/redeem-promo', (req, res) => {
+    const { user_id, promo_code } = req.body;
+    const code = (promo_code || '').trim().toUpperCase();
+
+    if (!user_id) return res.status(400).json({ error: 'יש להתחבר תחילה' });
+    if (code !== 'WELCOME50') {
+        return res.status(400).json({ error: 'קוד קופון לא חוקי (נסו WELCOME50)' });
+    }
+
+    // באג עסקי: לא נשמר תיעוד שהמשתמש כבר השתמש בקופון חד-פעמי!
+    db.run(`UPDATE users SET coins = COALESCE(coins, 0) + 50 WHERE id = ?`, [user_id], function (err) {
+        if (err) return res.status(500).json({ error: 'שגיאה במימוש הקופון' });
+        sendUser(res, user_id);
+    });
+});
+
+// שדרוג ל-VIP תמורת 500 מטבעות (יעד האתגר API6 - ששון)
+app.post('/api/upgrade-vip', (req, res) => {
+    const { user_id } = req.body;
+    db.get(`SELECT id, coins FROM users WHERE id = ?`, [user_id], (err, user) => {
+        if (err || !user) return res.status(404).json({ error: 'משתמש לא נמצא' });
+        if ((user.coins || 0) < 500) {
+            return res.status(400).json({ error: `נדרשים 500 מטבעות לשדרוג VIP (יש לך ${user.coins || 0})` });
+        }
+        markSolved(user.id, 'unlimited-promo-flow');
+        res.json({
+            message: 'ברכות! שודרגת למועדון ה-VIP!',
+            solved: solvedInfo('unlimited-promo-flow')
+        });
+    });
+});
+
 // ⚠️ חולשה מכוונת – API7 SSRF
-// השרת מוריד כל כתובת שהמשתמש נותן – כולל כתובות פנימיות כמו 127.0.0.1 –
-// ואם זו לא תמונה, מחזיר את תחילת התוכן כ"הודעת דיבאג".
 app.post('/api/users/:id/avatar-url', async (req, res) => {
     const url = (req.body.url || '').trim();
 
-    // כתובת ריקה = הסרת התמונה
     if (!url) {
         return db.run(`UPDATE users SET avatar_image = NULL WHERE id = ?`, [req.params.id],
             () => sendUser(res, req.params.id));
@@ -353,15 +489,12 @@ app.post('/api/users/:id/avatar-url', async (req, res) => {
             sendUser(res, req.params.id);
         });
     } catch (err) {
-        // ההבדל בין ההודעות (ECONNREFUSED מול timeout מול הצלחה) מאפשר לסרוק פורטים פנימיים
         const reason = (err.cause && err.cause.code) || err.name || err.message;
         res.status(400).json({ error: `לא ניתן להוריד את התמונה: ${reason}` });
     }
 });
 
 // ⚠️ חולשה מכוונת – A03 Software Supply Chain Failures
-// _.merge ב-lodash 4.17.4 פגיע ל-Prototype Pollution (CVE-2018-3721):
-// שליחת {"__proto__": {...}} משנה את Object.prototype – כלומר את כל האובייקטים בשרת.
 app.put('/api/users/:id/settings', (req, res) => {
     db.get(`SELECT settings FROM users WHERE id = ?`, [req.params.id], (err, row) => {
         if (err || !row) return res.status(404).json({ error: 'המשתמש לא נמצא' });
@@ -379,11 +512,11 @@ app.put('/api/users/:id/settings', (req, res) => {
 
 // "תכונות בטא" – מטרת אתגר ה-Prototype Pollution
 app.get('/api/beta-features', (req, res) => {
-    const access = {}; // אובייקט ריק – אין לו betaAccess משלו, אלא אם Object.prototype זוהם
+    const access = {};
     if (!access.betaAccess) {
         return res.status(403).json({ error: 'תכונות הבטא זמינות רק למשתמשים עם betaAccess' });
     }
-    delete Object.prototype.betaAccess; // מנקים את הזיהום כדי שלא ישפיע על משתמשים אחרים
+    delete Object.prototype.betaAccess;
     res.json({ message: 'ברוכים הבאים לתכונות הבטא!', solved: solvedInfo('vulnerable-lodash') });
 });
 
@@ -408,14 +541,12 @@ app.put('/api/users/:id/password', (req, res) => {
 
 // ================== פוסטים ==================
 
-// תצוגה מקדימה לקישור: מביא את הכותרת והתיאור מהאתר המקושר
 const BLOCKED_HOSTS = ['localhost', '0.0.0.0', '[::1]'];
 
 async function fetchLinkPreview(url) {
     let parsed;
     try { parsed = new URL(url); } catch (e) { return null; }
 
-    // המפתחים חסמו גישה לכתובות פנימיות (הגנה מ-SSRF)...
     if (BLOCKED_HOSTS.includes(parsed.hostname) || parsed.hostname.startsWith('127.')) {
         return null;
     }
@@ -428,8 +559,6 @@ async function fetchLinkPreview(url) {
             /<meta[^>]+(?:property|name)=["'](?:og:)?description["'][^>]+content=["']([^"']*)["']/i) || [])[1];
         if (!title && !description) return null;
 
-        // ⚠️ חולשה מכוונת – API10 Unsafe Consumption of APIs:
-        // ...אבל סומכים לגמרי על מה שהאתר החיצוני מחזיר – בלי סינון
         return {
             title: (title || '').trim().slice(0, 200),
             description: (description || '').trim().slice(0, 300)
@@ -439,7 +568,6 @@ async function fetchLinkPreview(url) {
     }
 }
 
-// שליפת כל הפוסטים לפיד
 app.get('/api/posts', (req, res) => {
     db.all(`${POSTS_QUERY} ORDER BY p.id DESC`, [], (err, rows) => {
         if (err) {
@@ -449,7 +577,6 @@ app.get('/api/posts', (req, res) => {
     });
 });
 
-// יצירת פוסט חדש
 app.post('/api/posts', async (req, res) => {
     const { user_id, username, content } = req.body;
     if (!user_id || !username || !content || !content.trim()) {
@@ -472,7 +599,6 @@ app.post('/api/posts', async (req, res) => {
             return res.status(500).json({ error: 'שגיאה בשמירת הפוסט' });
         }
 
-        // אינדיקציה לפתרון אתגר ה-Unsafe Consumption
         let solved = null;
         if (preview && (looksLikeXss(preview.title) || looksLikeXss(preview.description))) {
             markSolved(user_id, 'unsafe-link-preview');
@@ -483,7 +609,6 @@ app.post('/api/posts', async (req, res) => {
     });
 });
 
-// מחיקת פוסט (רק של הכותב עצמו)
 app.delete('/api/posts/:id', (req, res) => {
     const { user_id } = req.body;
     db.run(`DELETE FROM posts WHERE id = ? AND user_id = ?`, [req.params.id, user_id], function (err) {
@@ -499,7 +624,6 @@ app.listen(PORT, () => {
 });
 
 // ================== שירות פנימי (מטרת ה-SSRF) ==================
-// מאזין רק ל-127.0.0.1 – אי אפשר לגשת אליו מבחוץ, רק מתוך השרת עצמו.
 const internal = express();
 const INTERNAL_PORT = 7070;
 

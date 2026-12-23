@@ -87,8 +87,66 @@ module.exports = [
             'Prototype Pollution: אם השרת ממזג את ה-JSON שלכם עם _.merge, המפתח __proto__ משפיע על כל האובייקטים בשרת. איזה מאפיין חסר לכם כדי לקבל גישה?'
         ],
         flag: 'FLAG{pr0t0typ3_p0llut10n_v14_l0d4sh}'
+    },
+
+    // ===================== ששון =====================
+    {
+        id: 'weak-jwt-auth',
+        title: 'כרטיס כניסה מזויף',
+        category: 'A07:2025 Authentication Failures / API2:2023',
+        owner: 'ששון',
+        difficulty: 'בינוני',
+        description: 'בעת ההתחברות השרת מנפיק לכם טוקן JWT שמשמש לגישה ללוח הבקרה של המנהלים (/api/admin/panel). האם חתימת הטוקן חזקה מספיק?',
+        hints: [
+            'בדקו את התגובה של /api/login בלשונית Network או ב-sessionStorage. תמצאו שם שדה token.',
+            'פענחו את ה-JWT ב-jwt.io או ב-base64. שימו לב לאלגוריתם (HS256) ולשדות שבפנים (username, role).',
+            'נסו לפצח את מפתח החתימה עם hashcat או jwt_tool (מילון rockyou.txt), שנו את role ל-"admin" וגשו ל-/api/admin/panel.'
+        ],
+        flag: 'FLAG{w34k_jwt_s3cr3t_cr4ck3d}'
+    },
+    {
+        id: 'bopla-mass-assignment',
+        title: 'שדות נסתרים בפרופיל',
+        category: 'API3:2023 Broken Object Property Level Authorization',
+        owner: 'ששון',
+        difficulty: 'בינוני',
+        description: 'ה-API של הפרופיל מחזיר ושומר יותר ממה שמוצג בממשק המשתמש. בדקו אילו מאפיינים (Properties) עוברים ברשת כשצופים בפרופיל או מעדכנים אותו.',
+        hints: [
+            'יירטו את התגובה של GET /api/users/1 (הפרופיל של המנהל) ב-Burp Suite או ב-DevTools. אילו שדות נוספים חוזרים ב-JSON?',
+            'שימו לב לשדות כמו role או is_moderator שחוזרים באובייקט המשתמש.',
+            'כששולחים PUT /api/users/:id כדי לעדכן פרופיל, נסו להוסיף ל-JSON את השדה "is_moderator": true ולגשת ל-/api/mod/flag.'
+        ],
+        flag: 'FLAG{b0pl4_m4ss_4ss1gnm3nt_pwn}'
+    },
+    {
+        id: 'unsigned-backup',
+        title: 'שחזור ללא חתימה',
+        category: 'A08:2025 Software or Data Integrity Failures',
+        owner: 'ששון',
+        difficulty: 'קשה',
+        description: 'בהגדרות הפרופיל יש אפשרות לייצא ולייבא גיבוי של הגדרות החשבון בפורמט JSON. השרת סומך על קובץ הגיבוי שאתם מעלים בלי לבדוק חתימה או שלמות.',
+        hints: [
+            'לחצו על "ייצא גיבוי" בהגדרות וראו מה מבנה ה-JSON שמתקבל (כולל שדה signature או metadata).',
+            'השרת לא באמת מאמת חתימה קריפטוגרפית על קובץ הייבוא – הוא מעתיק את השדות ישירות לרשומת המשתמש.',
+            'הוסיפו לקובץ ה-JSON שדה "integrity_verified": true ו-"clearance": "top_secret", ייבאו אותו ולחצו על בדיקת גישת אבטחה.'
+        ],
+        flag: 'FLAG{uns1gn3d_d4t4_1nt3gr1ty_f41l}'
+    },
+    {
+        id: 'unlimited-promo-flow',
+        title: 'קופון אינסופי',
+        category: 'API6:2023 Unrestricted Access to Sensitive Business Flows',
+        owner: 'ששון',
+        difficulty: 'קל',
+        description: 'האתר מחלק קוד מתנה (WELCOME50) שמעניק 50 מטבעות לכל משתמש חדש. מועדון ה-VIP דורש 500 מטבעות. האם התהליך העסקי מוגן מפני שימוש חוזר?',
+        hints: [
+            'היכנסו לאזור האישי, הזינו את קוד הקופון WELCOME50 ובדקו את הבקשה שנשלחת ל-/api/redeem-promo.',
+            'מה קורה אם לוחצים שוב על "ממש קוד" או שולחים את אותה בקשת POST כמה פעמים ברצף?',
+            'צברו 500 מטבעות לפחות ולחצו על "שדרג ל-VIP" כדי לקבל את הדגל.'
+        ],
+        flag: 'FLAG{bus1n3ss_fl0w_r3d33m_l00p}'
     }
 
-    // ===================== ששון / איתמר / אדווה =====================
+    // ===================== איתמר / אדווה =====================
     // הוסיפו כאן את האתגרים שלכם באותו מבנה
 ];
