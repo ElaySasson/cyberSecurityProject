@@ -2,8 +2,10 @@ const express = require('express');
 const sqlite3 = require('sqlite3').verbose();
 const path = require('path');
 const crypto = require('crypto');
+const zlib = require('zlib');
 // ⚠️ חולשה מכוונת – A03: גרסה ישנה של lodash (4.17.4) עם חולשת Prototype Pollution ידועה
 const _ = require('lodash');
+const fs = require('fs');
 const challenges = require('./challenges');
 
 const app = express();
@@ -76,6 +78,17 @@ function seedData() {
                     [getChallenge('sqli-search').flag]);
             }
         });
+
+        // הודעה פרטית בין אנשי הצוות – מטרת אתגר ה-BOLA (איתמר)
+        db.run(`INSERT OR IGNORE INTO users (username, password, display_name, bio, avatar_color)
+                VALUES ('support', ?, 'צוות התמיכה', 'כאן לכל שאלה', '#0891b2')`,
+            [crypto.randomBytes(12).toString('hex')]);
+        db.run(`INSERT INTO messages (sender_id, recipient_id, subject, body)
+                SELECT s.id, a.id, 'פרטי גישה לגיבוי', ?
+                FROM users s, users a
+                WHERE s.username = 'support' AND a.username = 'admin'
+                  AND NOT EXISTS (SELECT 1 FROM messages)`,
+            [`היי, זה הקוד לשרת הגיבויים. נא לא להעביר הלאה:\n${getChallenge('bola-messages').flag}`]);
     });
 }
 
@@ -116,6 +129,29 @@ db.serialize(() => {
         challenge_id TEXT NOT NULL,
         solved_at DATETIME DEFAULT CURRENT_TIMESTAMP,
         PRIMARY KEY (user_id, challenge_id)
+    )`);
+
+    // טבלאות עבור האתגרים של איתמר (API1, A01, API5)
+    db.run(`CREATE TABLE IF NOT EXISTS messages (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        sender_id INTEGER NOT NULL,
+        recipient_id INTEGER NOT NULL,
+        subject TEXT NOT NULL,
+        body TEXT NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run(`CREATE TABLE IF NOT EXISTS reports (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        post_id INTEGER NOT NULL,
+        reporter_id INTEGER NOT NULL,
+        reason TEXT NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
+    )`);
+    db.run(`CREATE TABLE IF NOT EXISTS announcements (
+        id INTEGER PRIMARY KEY AUTOINCREMENT,
+        author_id INTEGER NOT NULL,
+        content TEXT NOT NULL,
+        created_at DATETIME DEFAULT CURRENT_TIMESTAMP
     )`);
 
     addMissingColumns('users', {
@@ -615,6 +651,297 @@ app.delete('/api/posts/:id', (req, res) => {
         if (err) return res.status(500).json({ error: 'שגיאה במחיקת הפוסט' });
         if (this.changes === 0) return res.status(404).json({ error: 'הפוסט לא נמצא' });
         res.json({ ok: true });
+    });
+});
+
+// ================== האתגרים של איתמר (A01, A10, API1, API4, API5) ==================
+
+// מזהה את המשתמש לפי הטוקן שקיבל בהתחברות. בודק מי המשתמש – לא מה מותר לו.
+function requireLogin(req, res, next) {
+    const authHeader = req.headers.authorization || '';
+    const actor = verifyJwt(authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '');
+    if (!actor || !actor.id) {
+        return res.status(401).json({ error: 'יש להתחבר מחדש כדי לבצע את הפעולה' });
+    }
+    req.actor = actor;
+    next();
+}
+
+function escapeHtml(text) {
+    return String(text ?? '').replace(/[&<>"']/g, c => `&#${c.charCodeAt(0)};`);
+}
+
+// ---------- הודעות פרטיות (API1) ----------
+
+const MESSAGES_QUERY = `SELECT m.id, m.sender_id, m.recipient_id, m.subject, m.created_at,
+                               COALESCE(NULLIF(s.display_name, ''), s.username) AS sender_name,
+                               COALESCE(s.avatar_color, '#4f46e5') AS sender_color,
+                               COALESCE(NULLIF(r.display_name, ''), r.username) AS recipient_name,
+                               COALESCE(r.avatar_color, '#4f46e5') AS recipient_color`;
+const MESSAGES_FROM = `FROM messages m
+                       LEFT JOIN users s ON s.id = m.sender_id
+                       LEFT JOIN users r ON r.id = m.recipient_id`;
+
+// רשימת ההודעות מסוננת כמו שצריך – רק הודעות ששלחתי או קיבלתי
+app.get('/api/messages', requireLogin, (req, res) => {
+    db.all(`${MESSAGES_QUERY} ${MESSAGES_FROM}
+            WHERE m.sender_id = ? OR m.recipient_id = ? ORDER BY m.id DESC`,
+        [req.actor.id, req.actor.id], (err, rows) => {
+            if (err) return res.status(500).json({ error: 'שגיאה בטעינת ההודעות' });
+            res.json(rows);
+        });
+});
+
+// ⚠️ חולשה מכוונת – API1 Broken Object Level Authorization (איתמר)
+// החיפוש נכתב בנפרד מפתיחת הודעה בודדת: הוא קובע את תיבת הדואר לפי user_id שמגיע
+// מהדפדפן, במקום לפי המשתמש שבטוקן – ולכן אפשר לחפש בתיבה של מישהו אחר ולקרוא את גוף ההודעות
+app.get('/api/messages/search', requireLogin, (req, res) => {
+    const q = String(req.query.q || '').trim();
+    const boxUserId = Number(req.query.user_id || req.actor.id);
+    if (!q) return res.json([]);
+
+    db.all(`${MESSAGES_QUERY}, m.body ${MESSAGES_FROM}
+            WHERE (m.sender_id = ? OR m.recipient_id = ?) AND m.body LIKE ?
+            ORDER BY m.id DESC`,
+        [boxUserId, boxUserId, `%${q}%`], (err, rows) => {
+            if (err) return res.status(500).json({ error: 'שגיאה בחיפוש ההודעות' });
+
+            // נחשף מידע אם חיפשנו בתיבה של מישהו אחר וקיבלנו הודעה שאיננו צד בה
+            const leaked = rows.some(m =>
+                m.sender_id !== req.actor.id && m.recipient_id !== req.actor.id);
+            let solved = null;
+            if (leaked) {
+                markSolved(req.actor.id, 'bola-messages');
+                solved = solvedInfo('bola-messages');
+            }
+            res.json(solved ? { messages: rows, solved } : rows);
+        });
+});
+
+// פתיחת הודעה בודדת – כאן הבעלות כן נאכפת מול הטוקן
+app.get('/api/messages/:id', requireLogin, (req, res) => {
+    db.get(`${MESSAGES_QUERY}, m.body ${MESSAGES_FROM} WHERE m.id = ?`, [req.params.id], (err, message) => {
+        if (err) return res.status(500).json({ error: 'שגיאה בטעינת ההודעה' });
+        if (!message) return res.status(404).json({ error: 'ההודעה לא נמצאה' });
+        if (message.sender_id !== req.actor.id && message.recipient_id !== req.actor.id) {
+            return res.status(403).json({ error: 'אין לכם גישה להודעה הזו' });
+        }
+        res.json(message);
+    });
+});
+
+app.post('/api/messages', requireLogin, (req, res) => {
+    const to = String(req.body.to || '').trim();
+    const subject = String(req.body.subject || '').trim();
+    const body = String(req.body.body || '').trim();
+    if (!to || !subject || !body) {
+        return res.status(400).json({ error: 'יש למלא נמען, נושא ותוכן' });
+    }
+    if (subject.length > 80 || body.length > 1000) {
+        return res.status(400).json({ error: 'הנושא יכול להכיל עד 80 תווים וההודעה עד 1000' });
+    }
+
+    db.get(`SELECT id FROM users WHERE username = ?`, [to], (err, user) => {
+        if (err) return res.status(500).json({ error: 'שגיאה בשליחת ההודעה' });
+        if (!user) return res.status(404).json({ error: 'לא נמצא משתמש בשם הזה' });
+
+        db.run(`INSERT INTO messages (sender_id, recipient_id, subject, body) VALUES (?, ?, ?, ?)`,
+            [req.actor.id, user.id, subject, body], function (err) {
+                if (err) return res.status(500).json({ error: 'שגיאה בשליחת ההודעה' });
+                res.status(201).json({ id: this.lastID });
+            });
+    });
+});
+
+// ---------- דיווחים על פוסטים (A01) ----------
+
+app.post('/api/posts/:id/report', requireLogin, (req, res) => {
+    const reason = String(req.body.reason || '').trim().slice(0, 200);
+    if (!reason) return res.status(400).json({ error: 'יש לכתוב סיבה לדיווח' });
+
+    db.get(`SELECT id FROM posts WHERE id = ?`, [req.params.id], (err, post) => {
+        if (err) return res.status(500).json({ error: 'שגיאה בשליחת הדיווח' });
+        if (!post) return res.status(404).json({ error: 'הפוסט לא נמצא' });
+
+        db.run(`INSERT INTO reports (post_id, reporter_id, reason) VALUES (?, ?, ?)`,
+            [post.id, req.actor.id, reason], err => {
+                if (err) return res.status(500).json({ error: 'שגיאה בשליחת הדיווח' });
+                res.status(201).json({ ok: true });
+            });
+    });
+});
+
+// התבנית נמצאת מחוץ ל-public, ולכן זמינה רק דרך הנתיב הזה
+const REPORTS_PAGE = fs.readFileSync(path.join(__dirname, 'views', 'reports.html'), 'utf8');
+
+// ⚠️ חולשה מכוונת – A01 Broken Access Control (איתמר)
+// הקישור לדף מוסתר בממשק ממי שאינו מנהל, אבל השרת מגיש אותו לכל מי שיודע את הכתובת
+app.get('/admin/reports', (req, res) => {
+    db.all(`SELECT r.id, r.reason, r.created_at, r.post_id, p.content,
+                   COALESCE(NULLIF(u.display_name, ''), u.username) AS reporter
+            FROM reports r
+            LEFT JOIN posts p ON p.id = r.post_id
+            LEFT JOIN users u ON u.id = r.reporter_id
+            ORDER BY r.id DESC`, (err, reports) => {
+        if (err) return res.status(500).send('שגיאה בטעינת הדיווחים');
+
+        const rows = reports.map(r => `
+            <div class="report">
+                <div class="meta">
+                    <strong>${escapeHtml(r.reporter || 'משתמש שנמחק')}</strong>
+                    <span>דיווח/ה על פוסט מספר ${r.post_id}</span>
+                    <span class="spacer"></span>
+                    <span>${escapeHtml(r.created_at)}</span>
+                </div>
+                <div>${escapeHtml(r.reason)}</div>
+                <div class="quote">${escapeHtml(r.content || 'הפוסט נמחק')}</div>
+            </div>`).join('');
+
+        res.send(REPORTS_PAGE
+            .replace('{{flag}}', () => escapeHtml(getChallenge('forced-browsing-reports').flag))
+            .replace('{{count}}', () => reports.length)
+            .replace('{{reports}}', () => rows || '<div class="empty">אין דיווחים פתוחים.</div>'));
+    });
+});
+
+// ---------- קבוצה סגורה (A10) ----------
+
+// קוד אקראי בכל הפעלה – הדרך פנימה היא לא לנחש אותו
+const GROUP_CODE = crypto.randomBytes(8).toString('hex').toUpperCase();
+
+app.post('/api/group/join', requireLogin, (req, res) => {
+    let allowed = false;
+    let checkFailed = false;
+
+    // ⚠️ חולשה מכוונת – A10 Mishandling of Exceptional Conditions (איתמר)
+    // כשהבדיקה זורקת שגיאה המערכת "נכשלת פתוח" (fail open) ומכניסה את המשתמש
+    try {
+        allowed = req.body.code.trim().toUpperCase() === GROUP_CODE;
+    } catch (e) {
+        console.error('[group] בדיקת קוד ההזמנה נכשלה:', e.message);
+        checkFailed = true;
+        allowed = true; // שלא נחסום חברי קבוצה בגלל תקלה אצלנו
+    }
+
+    if (!allowed) return res.status(403).json({ error: 'קוד ההזמנה שגוי' });
+
+    let solved = null;
+    if (checkFailed) {
+        markSolved(req.actor.id, 'fail-open-group');
+        solved = solvedInfo('fail-open-group');
+    }
+    res.json({
+        message: 'ברוכים הבאים לקבוצה!',
+        pinned: 'המפגש הבא של הקבוצה: יום חמישי ב-20:00. לא מספרים לאף אחד מבחוץ.',
+        solved
+    });
+});
+
+// ---------- אווטאר גאומטרי (API4) ----------
+
+// מעטפת הגנה של המעבדה: מעל הסף מדמים קריסה, כדי שהתרגיל לא יפיל באמת את המחשב
+const RENDER_MEMORY_LIMIT = 64 * 1024 * 1024;
+
+const PNG_CRC_TABLE = Array.from({ length: 256 }, (_unused, n) => {
+    for (let k = 0; k < 8; k++) n = n & 1 ? 0xedb88320 ^ (n >>> 1) : n >>> 1;
+    return n >>> 0;
+});
+
+function pngChunk(type, data) {
+    const content = Buffer.concat([Buffer.from(type), data]);
+    let crc = 0xffffffff;
+    for (const byte of content) crc = PNG_CRC_TABLE[(crc ^ byte) & 0xff] ^ (crc >>> 8);
+    const chunk = Buffer.alloc(content.length + 8);
+    chunk.writeUInt32BE(data.length, 0);
+    content.copy(chunk, 4);
+    chunk.writeUInt32BE((crc ^ 0xffffffff) >>> 0, content.length + 4);
+    return chunk;
+}
+
+// מצייר תבנית סימטרית של 5×5 משבצות לפי שם המשתמש, פיקסל אחרי פיקסל
+function renderGeometricAvatar(username, color, size) {
+    const hash = crypto.createHash('sha256').update(username).digest();
+    const rgb = [1, 3, 5].map(i => parseInt(color.slice(i, i + 2), 16));
+    const background = [238, 242, 255];
+    const stride = size * 4 + 1; // בתחילת כל שורה ב-PNG יש בית filter
+    const pixels = Buffer.alloc(stride * size);
+
+    for (let y = 0; y < size; y++) {
+        const row = Math.floor((y / size) * 6 - 0.5);
+        for (let x = 0; x < size; x++) {
+            const col = Math.floor((x / size) * 6 - 0.5);
+            const inside = row >= 0 && row < 5 && col >= 0 && col < 5;
+            const filled = inside && hash[row * 3 + Math.min(col, 4 - col)] % 2 === 0;
+            const [r, g, b] = filled ? rgb : background;
+            const offset = y * stride + 1 + x * 4;
+            pixels[offset] = r;
+            pixels[offset + 1] = g;
+            pixels[offset + 2] = b;
+            pixels[offset + 3] = 255;
+        }
+    }
+
+    const header = Buffer.alloc(13);
+    header.writeUInt32BE(size, 0);
+    header.writeUInt32BE(size, 4);
+    header[8] = 8; // 8 ביט לערוץ
+    header[9] = 6; // RGBA
+    return Buffer.concat([
+        Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a]),
+        pngChunk('IHDR', header),
+        pngChunk('IDAT', zlib.deflateSync(pixels)),
+        pngChunk('IEND', Buffer.alloc(0))
+    ]);
+}
+
+// ⚠️ חולשה מכוונת – API4 Unrestricted Resource Consumption (איתמר)
+// הממשק מציע שלושה גדלים, אבל השרת מקבל כל size, בלי גודל מרבי ובלי הגבלת קצב
+app.get('/api/avatar/geometric', requireLogin, (req, res) => {
+    const size = Number(req.query.size || 256);
+    if (!Number.isInteger(size) || size < 1) {
+        return res.status(400).json({ error: 'גודל לא תקין' });
+    }
+
+    if (size * size * 4 > RENDER_MEMORY_LIMIT) {
+        markSolved(req.actor.id, 'unbounded-avatar');
+        return res.status(503).json({
+            error: 'השרת חרג ממכסת הזיכרון בזמן ציור התמונה',
+            solved: solvedInfo('unbounded-avatar')
+        });
+    }
+
+    db.get(`SELECT username, avatar_color FROM users WHERE id = ?`, [req.actor.id], (err, user) => {
+        if (err || !user) return res.status(404).json({ error: 'המשתמש לא נמצא' });
+        res.type('png').send(renderGeometricAvatar(user.username, user.avatar_color || '#4f46e5', size));
+    });
+});
+
+// ---------- הודעת מערכת (API5) ----------
+
+app.get('/api/announcement', (req, res) => {
+    db.get(`SELECT content FROM announcements ORDER BY id DESC LIMIT 1`, (err, row) => {
+        if (err) return res.status(500).json({ error: 'שגיאה בטעינת הודעת המערכת' });
+        res.json({ content: row ? row.content : '' });
+    });
+});
+
+// ⚠️ חולשה מכוונת – API5 Broken Function Level Authorization (איתמר)
+// פעולה של מנהלים בלבד: השרת מוודא שיש טוקן תקין, אבל שוכח לבדוק את ה-role שבתוכו
+app.post('/api/admin/announcement', requireLogin, (req, res) => {
+    const content = String(req.body.content || '').trim(); // תוכן ריק מסיר את ההודעה
+    if (content.length > 200) {
+        return res.status(400).json({ error: 'הודעת מערכת יכולה להכיל עד 200 תווים' });
+    }
+
+    db.run(`INSERT INTO announcements (author_id, content) VALUES (?, ?)`, [req.actor.id, content], err => {
+        if (err) return res.status(500).json({ error: 'שגיאה בפרסום ההודעה' });
+
+        let solved = null;
+        if (req.actor.role !== 'admin') {
+            markSolved(req.actor.id, 'bfla-announcement');
+            solved = solvedInfo('bfla-announcement');
+        }
+        res.json({ ok: true, solved });
     });
 });
 

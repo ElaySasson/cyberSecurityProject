@@ -53,7 +53,7 @@ function showToast(text, type = '', duration = 4000) {
 
 // מסתיר את כל המסכים ומציג רק את המבוקש
 function showView(viewId) {
-    ['feed-view', 'profile-view', 'challenges-view'].forEach(id => {
+    ['feed-view', 'profile-view', 'challenges-view', 'messages-view'].forEach(id => {
         document.getElementById(id).classList.toggle('hidden', id !== viewId);
     });
     window.scrollTo(0, 0);
@@ -98,6 +98,12 @@ function createPostElement(post, canDelete) {
         del.textContent = 'מחק';
         del.onclick = () => deletePost(post.id);
         meta.appendChild(del);
+    } else if (currentUser) {
+        const report = document.createElement('button');
+        report.className = 'report-link';
+        report.textContent = 'דווח';
+        report.onclick = () => reportPost(post.id);
+        meta.appendChild(report);
     }
 
     const body = document.createElement('div');
@@ -168,6 +174,10 @@ function renderHeader() {
 
     fillAvatar(document.getElementById('header-avatar'), name,
         currentUser.avatar_color, currentUser.avatar_image);
+
+    // כלים של מנהלי האתר – מוסתרים ממשתמשים רגילים
+    const isAdmin = currentUser.role === 'admin';
+    document.getElementById('admin-tools').classList.toggle('hidden', !isAdmin);
 }
 
 async function register() {
@@ -228,6 +238,7 @@ function showFeed() {
     if (!currentUser) return;
     showView('feed-view');
     loadPosts();
+    loadAnnouncement();
 }
 
 async function showProfile(userId) {
@@ -273,7 +284,7 @@ async function showProfile(userId) {
         document.getElementById('user-role-label').textContent = user.role || 'user';
         document.getElementById('user-mod-label').textContent = user.is_moderator ? 'כן' : 'לא';
 
-        ['profile-message', 'password-message', 'avatar-message', 'settings-message', 'promo-message', 'backup-message', 'access-message']
+        ['profile-message', 'password-message', 'avatar-message', 'settings-message', 'promo-message', 'backup-message', 'access-message', 'geo-message']
             .forEach(id => setMessage(id, ''));
     } else {
         ownSection.classList.add('hidden');
@@ -501,6 +512,222 @@ async function checkModFlag() {
         return;
     }
     setMessage('access-message', data.message, true);
+    showSolved(data.solved);
+}
+
+// ---------- אתגרי איתמר (A01, A10, API1, API4, API5) ----------
+
+function authHeaders() {
+    return {
+        'Content-Type': 'application/json',
+        'Authorization': `Bearer ${sessionStorage.getItem('authToken') || ''}`
+    };
+}
+
+// שומר על סדר תקין כששם באנגלית מופיע בתוך שורה בעברית
+const isolate = text => `\u2068${text}\u2069`;
+
+// הודעות פרטיות
+async function showMessages() {
+    showView('messages-view');
+    setMessage('message-status', '');
+    document.getElementById('message-open').classList.add('hidden');
+    await loadMessages();
+}
+
+async function loadMessages() {
+    const list = document.getElementById('messages-list');
+    const res = await fetch('/api/messages', { headers: authHeaders() });
+    const messages = await res.json();
+    list.innerHTML = '';
+
+    if (!res.ok || !messages.length) {
+        const empty = document.createElement('div');
+        empty.className = 'empty';
+        empty.textContent = res.ok ? 'עוד אין לכם הודעות.' : messages.error;
+        list.appendChild(empty);
+        return;
+    }
+
+    messages.forEach(msg => {
+        const sentByMe = msg.sender_id === currentUser.id;
+        const name = (sentByMe ? msg.recipient_name : msg.sender_name) || 'משתמש שנמחק';
+        const color = sentByMe ? msg.recipient_color : msg.sender_color;
+
+        const row = document.createElement('div');
+        row.className = 'search-result';
+        row.onclick = () => openMessage(msg.id);
+
+        const info = document.createElement('div');
+        info.className = 'post-main';
+        const subject = document.createElement('strong');
+        subject.textContent = msg.subject;
+        const details = document.createElement('div');
+        details.className = 'user-bio';
+        details.textContent = `${sentByMe ? 'אל' : 'מאת'} ${isolate(name)} · ${formatDate(msg.created_at)}`;
+        info.append(subject, details);
+
+        row.append(createAvatar(name, color), info);
+        list.appendChild(row);
+    });
+}
+
+async function searchMessages() {
+    const q = document.getElementById('message-search').value;
+    const box = document.getElementById('message-search-results');
+    box.innerHTML = '';
+
+    const res = await fetch(`/api/messages/search?q=${encodeURIComponent(q)}&user_id=${currentUser.id}`,
+        { headers: authHeaders() });
+    const data = await res.json();
+    if (!res.ok) {
+        showToast(data.error || 'שגיאה בחיפוש');
+        return;
+    }
+
+    const rows = Array.isArray(data) ? data : (data.messages || []);
+    if (!Array.isArray(data)) showSolved(data.solved);
+    if (!rows.length) {
+        box.innerHTML = '<div class="empty">לא נמצאו הודעות תואמות.</div>';
+        return;
+    }
+
+    rows.forEach(msg => {
+        const hit = document.createElement('div');
+        hit.className = 'message-hit';
+        const subject = document.createElement('strong');
+        subject.textContent = msg.subject;
+        const body = document.createElement('div');
+        body.className = 'profile-bio';
+        body.textContent = msg.body;
+        hit.append(subject, body);
+        box.appendChild(hit);
+    });
+}
+
+async function openMessage(messageId) {
+    const res = await fetch(`/api/messages/${messageId}`, { headers: authHeaders() });
+    const msg = await res.json();
+    if (!res.ok) {
+        showToast(msg.error || 'שגיאה בטעינת ההודעה');
+        return;
+    }
+
+    document.getElementById('message-open-subject').textContent = msg.subject;
+    document.getElementById('message-open-meta').textContent =
+        `מאת ${isolate(msg.sender_name)} אל ${isolate(msg.recipient_name)} · ${formatDate(msg.created_at)}`;
+    document.getElementById('message-open-body').textContent = msg.body;
+    const box = document.getElementById('message-open');
+    box.classList.remove('hidden');
+    box.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+}
+
+async function sendMessage() {
+    const fields = ['message-to', 'message-subject', 'message-body'].map(id => document.getElementById(id));
+    const [to, subject, body] = fields.map(f => f.value);
+    setMessage('message-status', '');
+
+    const res = await fetch('/api/messages', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ to, subject, body })
+    });
+    const data = await res.json();
+
+    if (!res.ok) {
+        setMessage('message-status', data.error || 'שגיאה בשליחת ההודעה');
+        return;
+    }
+    fields.forEach(f => { f.value = ''; });
+    setMessage('message-status', 'ההודעה נשלחה ✓', true);
+    loadMessages();
+}
+
+// דיווח על פוסט
+async function reportPost(postId) {
+    const reason = prompt('מה הבעיה בפוסט הזה?');
+    if (!reason) return;
+
+    const res = await fetch(`/api/posts/${postId}/report`, {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ reason })
+    });
+    const data = await res.json();
+    showToast(res.ok ? 'תודה, הדיווח הועבר לצוות האתר' : data.error);
+}
+
+// קבוצה סגורה
+async function joinGroup() {
+    const pinned = document.getElementById('group-pinned');
+    setMessage('group-message', '');
+    pinned.textContent = '';
+
+    const res = await fetch('/api/group/join', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ code: document.getElementById('group-code-input').value })
+    });
+    const data = await res.json();
+
+    if (!res.ok) {
+        setMessage('group-message', data.error || 'שגיאה בהצטרפות לקבוצה');
+        return;
+    }
+    setMessage('group-message', data.message, true);
+    pinned.textContent = data.pinned;
+    showSolved(data.solved);
+}
+
+// אווטאר גאומטרי
+async function createGeometricAvatar() {
+    const size = document.getElementById('geo-size').value;
+    setMessage('geo-message', 'מצייר...', true);
+
+    const res = await fetch(`/api/avatar/geometric?size=${size}`, { headers: authHeaders() });
+    if (!res.ok) {
+        const data = await res.json();
+        setMessage('geo-message', data.error || 'שגיאה ביצירת האווטאר');
+        showSolved(data.solved);
+        return;
+    }
+
+    const image = document.getElementById('geo-image');
+    const link = document.getElementById('geo-download');
+    if (image.src) URL.revokeObjectURL(image.src);
+    image.src = link.href = URL.createObjectURL(await res.blob());
+    link.download = `avatar-${size}.png`;
+    document.getElementById('geo-result').classList.remove('hidden');
+    setMessage('geo-message', 'האווטאר מוכן ✓', true);
+}
+
+// הודעת מערכת
+async function loadAnnouncement() {
+    const res = await fetch('/api/announcement');
+    const data = await res.json();
+    document.getElementById('announcement-text').textContent = data.content || '';
+    document.getElementById('announcement').classList.toggle('hidden', !data.content);
+}
+
+// נקראת רק מכלי הניהול, שמוצגים למנהלים בלבד
+async function publishAnnouncement() {
+    const input = document.getElementById('announcement-input');
+    setMessage('announcement-message', '');
+
+    const res = await fetch('/api/admin/announcement', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ content: input.value })
+    });
+    const data = await res.json();
+
+    if (!res.ok) {
+        setMessage('announcement-message', data.error || 'שגיאה בפרסום ההודעה');
+        return;
+    }
+    input.value = '';
+    setMessage('announcement-message', 'הודעת המערכת עודכנה ✓', true);
+    loadAnnouncement();
     showSolved(data.solved);
 }
 

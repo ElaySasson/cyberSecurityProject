@@ -1,0 +1,63 @@
+<!DOCTYPE html>
+<html lang="he" dir="rtl">
+<head>
+    <meta charset="UTF-8">
+    <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <title>דיווחים | רשת חברתית</title>
+    <link href="https://fonts.googleapis.com/css2?family=Rubik:wght@400;500;700&display=swap" rel="stylesheet">
+    <style>
+        * { box-sizing: border-box; }
+        body {
+            font-family: 'Rubik', system-ui, -apple-system, sans-serif;
+            max-width: 720px;
+            margin: 0 auto;
+            padding: 30px 16px 60px;
+            background: linear-gradient(180deg, #eef2ff 0%, #f8fafc 320px);
+            min-height: 100vh;
+            color: #1f2937;
+        }
+        h2 {
+            font-size: 1.9rem;
+            margin: 0 0 22px;
+            background: linear-gradient(90deg, #4f46e5, #db2777);
+            -webkit-background-clip: text;
+            background-clip: text;
+            color: transparent;
+            display: inline-block;
+        }
+        h3 { margin: 0 0 12px; font-size: 1.1rem; }
+        .back { display: block; color: #4f46e5; font-weight: 600; text-decoration: none; margin-bottom: 14px; }
+        .card {
+            background: #ffffff;
+            border-radius: 16px;
+            padding: 22px;
+            margin-bottom: 18px;
+            border: 1px solid #eef0f6;
+            box-shadow: 0 4px 20px rgba(79, 70, 229, 0.08);
+        }
+        .note { background: #fffbeb; border-color: #fde68a; line-height: 1.55; }
+        code { direction: ltr; unicode-bidi: isolate; overflow-wrap: anywhere; }
+        .report { border-bottom: 1px solid #f0f1f5; padding: 14px 0; line-height: 1.55; overflow-wrap: anywhere; }
+        .report:last-child { border-bottom: none; padding-bottom: 0; }
+        .meta { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; font-size: 0.82rem; color: #6b7280; }
+        .meta strong { color: #111827; font-size: 0.95rem; }
+        .spacer { flex: 1; }
+        .quote { margin-top: 8px; padding: 8px 12px; background: #f3f4f6; border-radius: 8px; white-space: pre-wrap; }
+        .empty { color: #6b7280; text-align: center; padding: 20px 0; }
+    </style>
+</head>
+<body>
+    <h2>דיווחים על פוסטים</h2>
+    <a class="back" href="/">→ חזרה לאתר</a>
+
+    <div class="card note">
+        <h3>לצוות בלבד</h3>
+        מפתח הגישה למערכת הניהול: <code>{{flag}}</code>
+    </div>
+
+    <div class="card">
+        <h3>דיווחים פתוחים ({{count}})</h3>
+        {{reports}}
+    </div>
+</body>
+</html>

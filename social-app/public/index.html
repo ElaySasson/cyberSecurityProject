@@ -346,6 +346,56 @@
             word-break: break-all;
         }
         .preview-box:empty { display: none; }
+
+        /* הודעות, דיווחים והודעת מערכת */
+        button.report-link {
+            background: none;
+            color: #9ca3af;
+            padding: 0;
+            margin: 0;
+            font-size: 0.8rem;
+            font-weight: 500;
+        }
+        button.report-link:hover { color: #dc2626; }
+        select {
+            font-family: inherit;
+            font-size: 0.95rem;
+            width: 100%;
+            padding: 10px 12px;
+            margin-top: 6px;
+            border: 1px solid #d1d5db;
+            border-radius: 10px;
+            background: #fff;
+        }
+        .announcement {
+            display: flex;
+            gap: 10px;
+            background: linear-gradient(90deg, #4f46e5, #db2777);
+            color: #fff;
+            border-radius: 16px;
+            padding: 14px 22px;
+            margin-bottom: 18px;
+            line-height: 1.55;
+        }
+        .announcement span { min-width: 0; overflow-wrap: anywhere; }
+        .group-pinned {
+            background: #f5f3ff;
+            border-radius: 10px;
+            padding: 10px 12px;
+            margin-top: 8px;
+            line-height: 1.55;
+        }
+        .group-pinned:empty { display: none; }
+        .geo-result { display: flex; align-items: center; gap: 14px; margin-top: 12px; }
+        .geo-result img { width: 72px; height: 72px; border-radius: 14px; }
+        .message-hit { border-top: 1px solid #f0f1f5; padding: 12px 0; }
+        .message-hit:first-child { border-top: none; }
+        .message-hit .profile-bio { margin-top: 4px; }
+        .text-link { color: #4f46e5; font-weight: 600; text-decoration: none; }
+        @media (max-width: 640px) {
+            .header-card { flex-wrap: wrap; }
+            .header-buttons { flex-wrap: wrap; }
+        }
     </style>
 </head>
 <body>
@@ -388,7 +438,7 @@
 
     <div id="app-box" class="hidden">
         <!-- סרגל עליון -->
-        <div class="card row">
+        <div class="card row header-card">
             <div class="user-info" onclick="showProfile(currentUser.id)" title="לאזור האישי">
                 <div id="header-avatar" class="avatar large"></div>
                 <div>
@@ -398,6 +448,7 @@
             </div>
             <div class="header-buttons">
                 <button class="small" onclick="showProfile(currentUser.id)">האזור האישי</button>
+                <button class="small" onclick="showMessages()">✉️ הודעות</button>
                 <button class="secondary small" onclick="showChallenges()">🏁 אתגרים</button>
                 <button class="muted small" onclick="logout()">התנתק</button>
             </div>
@@ -405,6 +456,22 @@
 
         <!-- פיד -->
         <div id="feed-view">
+            <div id="announcement" class="announcement hidden">📢 <span id="announcement-text"></span></div>
+
+            <!-- כלי ניהול – מוצג רק למנהלים -->
+            <div id="admin-tools" class="card hidden">
+                <div class="row">
+                    <h3 style="margin:0">ניהול האתר</h3>
+                    <a class="text-link" href="/admin/reports">דיווחים על פוסטים</a>
+                </div>
+                <label for="announcement-input">הודעת מערכת לכל המשתמשים (השאירו ריק כדי להסיר)</label>
+                <input type="text" id="announcement-input" maxlength="200">
+                <div class="actions">
+                    <button onclick="publishAnnouncement()">פרסם הודעה</button>
+                </div>
+                <div id="announcement-message" class="error"></div>
+            </div>
+
             <div class="card">
                 <h3>חיפוש משתמשים</h3>
                 <div class="search-row">
@@ -423,6 +490,19 @@
                     <button onclick="createPost()">פרסם</button>
                 </div>
                 <div id="post-message" class="error"></div>
+            </div>
+
+            <!-- קבוצה סגורה -->
+            <div class="card">
+                <h3>🔐 הקבוצה הסגורה</h3>
+                <label for="group-code-input">קיבלתם קוד הזמנה? הצטרפו כאן</label>
+                <div class="search-row">
+                    <input type="text" id="group-code-input" class="ltr"
+                           onkeydown="if (event.key === 'Enter') joinGroup()">
+                    <button onclick="joinGroup()">הצטרף</button>
+                </div>
+                <div id="group-message" class="error"></div>
+                <div id="group-pinned" class="group-pinned"></div>
             </div>
 
             <div class="card">
@@ -544,11 +624,71 @@
                     </div>
                     <div id="access-message" class="error"></div>
                 </div>
+
+                <!-- אווטאר גאומטרי -->
+                <div class="card">
+                    <h3>🔷 אווטאר גאומטרי</h3>
+                    <label for="geo-size">תבנית ייחודית לפי שם המשתמש והצבע שלכם</label>
+                    <select id="geo-size">
+                        <option value="128">קטן (128×128)</option>
+                        <option value="256" selected>בינוני (256×256)</option>
+                        <option value="512">גדול (512×512)</option>
+                    </select>
+                    <div class="actions">
+                        <button onclick="createGeometricAvatar()">צור אווטאר</button>
+                    </div>
+                    <div id="geo-message" class="error"></div>
+                    <div id="geo-result" class="geo-result hidden">
+                        <img id="geo-image" alt="האווטאר הגאומטרי שלך">
+                        <a id="geo-download" class="text-link">הורדת התמונה</a>
+                    </div>
+                </div>
             </div>
 
             <div class="card">
                 <h3 id="profile-posts-title">הפוסטים שלי</h3>
                 <div id="profile-posts"></div>
+            </div>
+        </div>
+
+        <!-- הודעות פרטיות -->
+        <div id="messages-view" class="hidden">
+            <button class="link" onclick="showFeed()">→ חזרה לפיד</button>
+
+            <div class="card">
+                <h3>הודעה חדשה</h3>
+                <label for="message-to">אל (שם משתמש)</label>
+                <input type="text" id="message-to">
+                <label for="message-subject">נושא</label>
+                <input type="text" id="message-subject" maxlength="80">
+                <label for="message-body">תוכן ההודעה</label>
+                <textarea id="message-body" rows="3" maxlength="1000"></textarea>
+                <div class="actions">
+                    <button onclick="sendMessage()">שלח</button>
+                </div>
+                <div id="message-status" class="error"></div>
+            </div>
+
+            <div id="message-open" class="card hidden">
+                <h3 id="message-open-subject"></h3>
+                <div id="message-open-meta" class="user-bio"></div>
+                <p id="message-open-body" class="profile-bio"></p>
+            </div>
+
+            <div class="card">
+                <h3>חיפוש בהודעות</h3>
+                <label for="message-search">חפשו מילה בתוך גוף ההודעות שלכם</label>
+                <div class="search-row">
+                    <input type="text" id="message-search" placeholder="לדוגמה: גיבוי"
+                           onkeydown="if (event.key === 'Enter') searchMessages()">
+                    <button onclick="searchMessages()">חפש</button>
+                </div>
+                <div id="message-search-results" class="search-results"></div>
+            </div>
+
+            <div class="card">
+                <h3>ההודעות שלי</h3>
+                <div id="messages-list"></div>
             </div>
         </div>
 
