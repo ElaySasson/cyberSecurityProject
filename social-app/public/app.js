@@ -284,8 +284,9 @@ async function showProfile(userId) {
         document.getElementById('user-role-label').textContent = user.role || 'user';
         document.getElementById('user-mod-label').textContent = user.is_moderator ? 'כן' : 'לא';
 
-        ['profile-message', 'password-message', 'avatar-message', 'settings-message', 'promo-message', 'backup-message', 'access-message', 'geo-message']
+        ['profile-message', 'password-message', 'avatar-message', 'settings-message', 'promo-message', 'backup-message', 'access-message', 'geo-message', 'vault-message', 'emergency-message', 'export-message']
             .forEach(id => setMessage(id, ''));
+        resetAdvaCards();
     } else {
         ownSection.classList.add('hidden');
     }
@@ -729,6 +730,76 @@ async function publishAnnouncement() {
     setMessage('announcement-message', 'הודעת המערכת עודכנה ✓', true);
     loadAnnouncement();
     showSolved(data.solved);
+}
+
+// ---------- אתגרי אדווה (A04, A09, API8, API9) ----------
+
+// מנקה את הכרטיסים של אדווה וטוען את מספר החברים (נקראת בפתיחת הפרופיל שלי)
+async function resetAdvaCards() {
+    ['vault-info', 'security-log', 'export-preview']
+        .forEach(id => { document.getElementById(id).textContent = ''; });
+
+    const res = await fetch('/api/v2/stats');
+    const data = await res.json();
+    document.getElementById('members-count').textContent = res.ok ? data.members : '–';
+}
+
+async function showVault() {
+    const res = await fetch('/api/vault', { headers: authHeaders() });
+    const data = await res.json();
+    if (!res.ok) {
+        setMessage('vault-message', data.error || 'שגיאה בטעינת הכספת');
+        return;
+    }
+    document.getElementById('vault-info').textContent = `password_hash: ${data.password_hash}`;
+}
+
+async function openVault() {
+    setMessage('vault-message', '');
+    const res = await fetch('/api/vault/open', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ password: document.getElementById('vault-password').value })
+    });
+    const data = await res.json();
+    setMessage('vault-message', data.message || data.error, res.ok);
+    showSolved(data.solved);
+}
+
+async function emergencyAccess() {
+    setMessage('emergency-message', '');
+    const res = await fetch('/api/emergency-access', {
+        method: 'POST',
+        headers: authHeaders(),
+        body: JSON.stringify({ pin: document.getElementById('emergency-pin').value })
+    });
+    const data = await res.json();
+    setMessage('emergency-message', data.message || data.error, res.ok);
+    showSolved(data.solved);
+}
+
+async function showSecurityLog() {
+    const res = await fetch('/api/security-log', { headers: authHeaders() });
+    const data = await res.json();
+    const box = document.getElementById('security-log');
+    if (!res.ok) {
+        box.textContent = data.error || 'שגיאה בטעינת היומן';
+        return;
+    }
+    box.textContent = data.length
+        ? data.map(e => `${e.time}  ${e.event}`).join('\n')
+        : 'No security events.';
+}
+
+async function exportFeed() {
+    setMessage('export-message', '');
+    const res = await fetch('/api/feed/export?format=txt', { headers: authHeaders() });
+    const text = await res.text();
+    if (!res.ok) {
+        setMessage('export-message', 'שגיאה בייצוא הפיד');
+        return;
+    }
+    document.getElementById('export-preview').textContent = text || 'הפיד ריק.';
 }
 
 // ---------- איפוס סיסמה ----------

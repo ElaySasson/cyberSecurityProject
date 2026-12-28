@@ -217,8 +217,77 @@ module.exports = [
             'שלחו POST ל-/api/admin/announcement עם הטוקן הרגיל שלכם. השרת בודק שאתם מחוברים – אבל האם הוא בודק את ה-role?'
         ],
         flag: 'FLAG{4dm1n_funct10n_n0_4dm1n_r0l3}'
-    }
+    },
 
-    // ===================== אדווה =====================
-    // הוסיפי כאן את האתגרים שלך באותו מבנה
+    // ===================== אדוה =====================
+    {
+        id: 'exposed-backup',
+        title: 'תיקייה ששכחו למחוק',
+        category: 'A02:2025 Security Misconfiguration',
+        owner: 'אדוה',
+        difficulty: 'קל',
+        description: 'לפני העלייה לאוויר מישהו גיבה את קובצי ההגדרות "רק לרגע". האם התיקייה הזו עדיין פתוחה לכולם?',
+        hints: [
+            'מפתחים משאירים לפעמים הערות בקוד ה-HTML. לחצו Ctrl+U וקראו את מקור הדף.',
+            'גלשו לכתובת שמוזכרת בהערה. מה השרת מציג כשאין בתיקייה דף ראשי?',
+            'רשימת הקבצים פתוחה (Directory Listing). עברו על הקבצים וחפשו את קובץ ההגדרות.'
+        ],
+        flag: 'FLAG{b4ckup_f0ld3r_l3ft_0p3n}'
+    },
+    {
+        id: 'weak-hash-vault',
+        title: 'הכספת של הצוות',
+        category: 'A04:2025 Cryptographic Failures',
+        owner: 'אדוה',
+        difficulty: 'בינוני',
+        description: 'כספת הצוות מוגנת בסיסמה, והשרת "לא שומר אותה" – רק את ה-hash שלה. האם זה באמת מספיק?',
+        hints: [
+            'לחצו על "הצג פרטי כספת" והסתכלו בתגובה של /api/vault בלשונית Network.',
+            'מחרוזת של 32 תווים הקסדצימליים, בלי salt. איזה אלגוריתם מייצר אותה?',
+            'פצחו את ה-MD5 עם hashcat -m 0 והמילון rockyou.txt, ופתחו את הכספת עם הסיסמה.'
+        ],
+        flag: 'FLAG{uns4lt3d_md5_1s_n0t_3ncrypt10n}'
+    },
+    {
+        id: 'silent-bruteforce',
+        title: 'אף אחד לא שם לב',
+        category: 'A09:2025 Security Logging and Alerting Failures',
+        owner: 'אדוה',
+        difficulty: 'בינוני',
+        description: 'יש כניסת חירום עם קוד בן 3 ספרות, ויומן אבטחה שאמור לתעד מה קורה. כמה ניסיונות כושלים אפשר לבצע בלי שמישהו ידע?',
+        hints: [
+            'נסו קוד שגוי כמה פעמים ואז לחצו על "יומן אבטחה". מה מופיע שם, ומה חסר?',
+            'אין תיעוד, אין התראה ואין חסימה. הקוד הוא בין 000 ל-999.',
+            'שלחו את POST /api/emergency-access ל-Burp Intruder ורוצו על כל הקודים. הדגל ניתן אחרי לפחות 20 ניסיונות כושלים וניסיון מוצלח.'
+        ],
+        flag: 'FLAG{n0_l0gs_n0_4l3rts_n0_clu3}'
+    },
+    {
+        id: 'verbose-errors',
+        title: 'שגיאה שמדברת יותר מדי',
+        category: 'API8:2023 Security Misconfiguration',
+        owner: 'אדוה',
+        difficulty: 'קל',
+        description: 'אפשר לייצא את הפיד בכמה פורמטים. מה קורה כשמבקשים משהו שהשרת לא מכיר?',
+        hints: [
+            'לחצו על "ייצא פיד" והסתכלו בלשונית Network על הפרמטר format.',
+            'שלחו ערך אחר ל-format (ב-Burp Repeater או דרך ה-Console), עם אותה כותרת Authorization.',
+            'השרת נשאר במצב debug. קראו את כל ה-JSON של השגיאה, לא רק את השדה error.'
+        ],
+        flag: 'FLAG{d3bug_m0d3_1n_pr0duct10n}'
+    },
+    {
+        id: 'old-api-version',
+        title: 'הגרסה הישנה',
+        category: 'API9:2023 Improper Inventory Management',
+        owner: 'אדוה',
+        difficulty: 'בינוני',
+        description: 'האתר מציג את מספר החברים דרך גרסה חדשה של ה-API. מה קרה לגרסה הקודמת?',
+        hints: [
+            'פתחו את לשונית Network וטענו את הפרופיל. שימו לב לכתובת של בקשת הסטטיסטיקה.',
+            'הכתובת מכילה v2. אם יש גרסה 2, כנראה הייתה גם גרסה 1.',
+            'גלשו ל-/api/v1/stats והשוו את התגובה לזו של v2.'
+        ],
+        flag: 'FLAG{v1_w4s_n3v3r_r3t1r3d}'
+    }
 ];

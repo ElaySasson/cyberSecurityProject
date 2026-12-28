@@ -945,6 +945,158 @@ app.post('/api/admin/announcement', requireLogin, (req, res) => {
     });
 });
 
+// ================== האתגרים של אדווה (A02, A04, A09, API8, API9) ==================
+
+// מזהה את המשתמש אם נשלח טוקן, בלי לחייב התחברות
+function optionalUserId(req) {
+    const authHeader = req.headers.authorization || '';
+    const actor = verifyJwt(authHeader.startsWith('Bearer ') ? authHeader.slice(7) : '');
+    return actor ? actor.id : null;
+}
+
+// ---------- תיקיית גיבוי פתוחה (A02) ----------
+
+// ⚠️ חולשה מכוונת – A02 Security Misconfiguration (אדווה)
+// תיקיית גיבוי נשארה נגישה לכולם, עם רשימת קבצים פתוחה. הקבצים מדומים ונמצאים בזיכרון בלבד
+const BACKUP_FILES = {
+    'readme.txt': () => 'גיבוי זמני לפני העלייה לאוויר. למחוק!\n',
+    'style.old.css': () => 'body { font-family: Arial; }\n',
+    'config.bak': () => `DB_PATH=./social.db\nDEBUG=true\nBACKUP_KEY=${getChallenge('exposed-backup').flag}\n`
+};
+
+app.get('/backup', (req, res) => {
+    const links = Object.keys(BACKUP_FILES)
+        .map(name => `<li><a href="/backup/${name}">${name}</a></li>`)
+        .join('');
+    res.send(`<!DOCTYPE html><meta charset="UTF-8"><title>Index of /backup</title>
+        <h1>Index of /backup</h1><ul>${links}</ul>`);
+});
+
+app.get('/backup/:file', (req, res) => {
+    const name = req.params.file;
+    if (!Object.prototype.hasOwnProperty.call(BACKUP_FILES, name)) {
+        return res.status(404).send('Not found');
+    }
+    res.type('text/plain; charset=utf-8').send(BACKUP_FILES[name]());
+});
+
+// ---------- כספת הצוות (A04) ----------
+
+// ⚠️ חולשה מכוונת – A04 Cryptographic Failures (אדווה)
+// סיסמה חלשה, MD5 בלי salt, וה-hash נחשף ללקוח
+const VAULT_PASSWORD = 'butterfly';
+const VAULT_HASH = crypto.createHash('md5').update(VAULT_PASSWORD).digest('hex');
+
+app.get('/api/vault', requireLogin, (req, res) => {
+    res.json({ name: 'כספת הצוות', password_hash: VAULT_HASH });
+});
+
+app.post('/api/vault/open', requireLogin, (req, res) => {
+    if (String(req.body.password || '') !== VAULT_PASSWORD) {
+        return res.status(403).json({ error: 'סיסמת הכספת שגויה' });
+    }
+    markSolved(req.actor.id, 'weak-hash-vault');
+    res.json({ message: 'הכספת נפתחה!', solved: solvedInfo('weak-hash-vault') });
+});
+
+// ---------- כניסת חירום ויומן אבטחה (A09) ----------
+
+// קוד אקראי בן 3 ספרות, חדש בכל הפעלה
+const EMERGENCY_PIN = String(crypto.randomInt(0, 1000)).padStart(3, '0');
+const securityLog = [];      // היומן שמוצג למשתמש
+const failedAttempts = new Map(); // מונה פנימי של המעבדה לצורך מתן הדגל – לא יומן ולא חסימה
+
+function logSecurityEvent(event) {
+    securityLog.unshift({ time: new Date().toISOString(), event });
+    securityLog.length = Math.min(securityLog.length, 20);
+}
+
+// ⚠️ חולשה מכוונת – A09 Security Logging and Alerting Failures (אדווה)
+// ניסיונות כושלים לא נרשמים ביומן, אין התראה ואין חסימה
+app.post('/api/emergency-access', requireLogin, (req, res) => {
+    const failures = failedAttempts.get(req.actor.id) || 0;
+
+    if (String(req.body.pin || '') !== EMERGENCY_PIN) {
+        failedAttempts.set(req.actor.id, failures + 1);
+        return res.status(403).json({ error: 'קוד שגוי' });
+    }
+
+    logSecurityEvent(`כניסת חירום מוצלחת: ${req.actor.username}`);
+    if (failures < 20) {
+        return res.json({ message: 'הקוד נכון. כדי להוכיח שאף אחד לא שם לב, בצעו לפחות 20 ניסיונות כושלים ואז נסו שוב.' });
+    }
+
+    markSolved(req.actor.id, 'silent-bruteforce');
+    res.json({
+        message: `נכנסתם אחרי ${failures} ניסיונות כושלים, ואף אחד מהם לא נרשם ביומן.`,
+        solved: solvedInfo('silent-bruteforce')
+    });
+});
+
+app.get('/api/security-log', requireLogin, (req, res) => {
+    res.json(securityLog);
+});
+
+// ---------- ייצוא הפיד (API8) ----------
+
+// ⚠️ חולשה מכוונת – API8 Security Misconfiguration (אדווה)
+// מצב debug נשאר דלוק: שגיאה מחזירה ללקוח stack trace והגדרות פנימיות
+const DEBUG_MODE = true;
+
+app.get('/api/feed/export', requireLogin, (req, res) => {
+    const format = String(req.query.format || 'json');
+
+    db.all(`${POSTS_QUERY} ORDER BY p.id DESC`, [], (err, posts) => {
+        if (err) return res.status(500).json({ error: 'שגיאה בייצוא הפיד' });
+
+        if (format === 'json') return res.json(posts);
+        if (format === 'txt') {
+            return res.type('text/plain; charset=utf-8')
+                .send(posts.map(p => `${p.username}: ${p.content}`).join('\n'));
+        }
+
+        const error = new Error(`Unsupported export format: ${format}`);
+        const body = { error: 'פורמט לא נתמך' };
+        if (DEBUG_MODE) {
+            body.debug = {
+                message: error.message,
+                stack: error.stack,
+                config: { supported: ['json', 'txt'], export_service_key: getChallenge('verbose-errors').flag }
+            };
+            markSolved(req.actor.id, 'verbose-errors');
+            body.solved = solvedInfo('verbose-errors');
+        }
+        res.status(500).json(body);
+    });
+});
+
+// ---------- גרסאות API (API9) ----------
+
+function countMembers(res, done) {
+    db.get(`SELECT COUNT(*) AS members FROM users`, (err, row) => {
+        if (err) return res.status(500).json({ error: 'שגיאה בטעינת הנתונים' });
+        done(row.members);
+    });
+}
+
+// הגרסה הנוכחית – מחזירה רק מה שצריך
+app.get('/api/v2/stats', (req, res) => {
+    countMembers(res, members => res.json({ members }));
+});
+
+// ⚠️ חולשה מכוונת – API9 Improper Inventory Management (אדווה)
+// הגרסה הישנה לא תועדה ולא הוסרה, והיא עדיין מחזירה מידע פנימי
+app.get('/api/v1/stats', (req, res) => {
+    countMembers(res, members => {
+        markSolved(optionalUserId(req), 'old-api-version');
+        res.json({
+            members,
+            status: 'deprecated',
+            internal_token: getChallenge('old-api-version').flag
+        });
+    });
+});
+
 const PORT = process.env.PORT || 3000;
 app.listen(PORT, () => {
     console.log(`Server running on http://localhost:${PORT}`);

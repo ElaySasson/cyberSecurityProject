@@ -643,6 +643,43 @@
                         <a id="geo-download" class="text-link">הורדת התמונה</a>
                     </div>
                 </div>
+                <!-- ===== האתגרים של אדווה ===== -->
+                <!-- TODO: למחוק את תיקיית הגיבויים /backup לפני העלייה לאוויר -->
+                <div class="card">
+                    <h3>🗄️ כספת הצוות</h3>
+                    <div class="actions">
+                        <button class="muted" onclick="showVault()">הצג פרטי כספת</button>
+                    </div>
+                    <div id="vault-info" class="preview-box"></div>
+                    <label for="vault-password">סיסמת הכספת</label>
+                    <input type="password" id="vault-password">
+                    <div class="actions">
+                        <button onclick="openVault()">פתח כספת</button>
+                    </div>
+                    <div id="vault-message" class="error"></div>
+                </div>
+
+                <div class="card">
+                    <h3>🚨 כניסת חירום</h3>
+                    <label for="emergency-pin">קוד בן 3 ספרות</label>
+                    <input type="text" id="emergency-pin" class="ltr" maxlength="3" placeholder="000">
+                    <div class="actions">
+                        <button onclick="emergencyAccess()">כניסה</button>
+                        <button class="muted" onclick="showSecurityLog()">יומן אבטחה</button>
+                    </div>
+                    <div id="emergency-message" class="error"></div>
+                    <div id="security-log" class="preview-box"></div>
+                </div>
+
+                <div class="card">
+                    <h3>📤 ייצוא ונתונים</h3>
+                    <div>חברים ברשת: <strong id="members-count">–</strong></div>
+                    <div class="actions">
+                        <button class="muted" onclick="exportFeed()">ייצא פיד</button>
+                    </div>
+                    <div id="export-message" class="error"></div>
+                    <div id="export-preview" class="preview-box"></div>
+                </div>
             </div>
 
             <div class="card">
